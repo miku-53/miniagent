@@ -1,0 +1,182 @@
+"""Agent 主循环（整台机器的心脏）。
+
+它其实就是下面这个 while：
+
+    想 → 决定调用工具 → 执行工具 → 把结果喂回去 → 再想 → ... → 直到模型不再要工具
+
+为什么必须循环？因为模型不知道工具会返回什么。
+比如"先看看 data/sales.csv 有几列"，只有真正读了文件才知道结果，
+所以"下一步做什么"只能等工具结果回来之后再决定。这一步是 Agent 和普通聊天机器人的本质区别。
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Callable
+
+from .config import Config
+from .llm import LLMError
+from .tools import Tool
+
+EventHook = Callable[[str, dict], None]
+
+
+class Agent:
+    def __init__(
+        self,
+        name: str,
+        cfg: Config,
+        llm,
+        tools: dict[str, Tool],
+        system_prompt: str,
+        max_steps: int | None = None,
+        trace=None,
+        on_event: EventHook | None = None,
+        depth: int = 0,
+    ) -> None:
+        self.name = name
+        self.cfg = cfg
+        self.llm = llm
+        self.tools = tools
+        self.system_prompt = system_prompt
+        self.max_steps = max_steps or cfg.max_steps
+        self.trace = trace
+        self.on_event = on_event
+        self.depth = depth            # 0=主 Agent，1=子 Agent，用来控制递归深度
+        self.messages: list[dict] = [{"role": "system", "content": system_prompt}]
+        self._repeat: dict[str, int] = {}
+
+    # -- 对外接口 ----------------------------------------------------------
+    def run(self, task: str) -> str:
+        self.messages = [
+            {"role": "system", "content": self.system_prompt},
+            {"role": "user", "content": task},
+        ]
+        self._repeat.clear()
+        self._emit("start", {"agent": self.name, "task": task})
+
+        for step in range(1, self.max_steps + 1):
+            self._trim()
+
+            # ① 问模型：这一步要干什么
+            t0 = time.time()
+            try:
+                resp = self.llm.chat(self.messages, [t.openai_schema() for t in self.tools.values()])
+            except LLMError as e:
+                text = f"[模型调用失败] {e}"
+                self._emit("error", {"agent": self.name, "error": str(e)})
+                if self.trace:
+                    self.trace.final(self.name, text)
+                return text
+            latency = int((time.time() - t0) * 1000)
+
+            if self.trace:
+                self.trace.llm(self.name, step, latency, resp["usage"])
+            self._emit("llm", {"agent": self.name, "step": step, "latency_ms": latency, **resp["usage"]})
+
+            # ② 把模型的这条回复原样接回对话历史（tool_calls 必须保留，否则下一轮对不上 id）
+            self.messages.append(resp["raw"])
+            calls = resp["tool_calls"]
+
+            # ③ 模型说"我说完了" -> 结束
+            if not calls:
+                text = (resp["content"] or "").strip() or "(模型没有给出文字输出)"
+                self._emit("final", {"agent": self.name, "text": text})
+                if self.trace:
+                    self.trace.final(self.name, text)
+                return text
+
+            # ④ 否则挨个执行工具，把结果作为 observation 回填
+            for call in calls:
+                self._execute(call, step)
+            self._guard_repeat()
+
+        # 跑满步数还没结束：明确告诉调用方"没做完"，而不是假装成功
+        text = f"[未完成] 已经用满 {self.max_steps} 步，任务可能还没结束。可以调大 AGENT_MAX_STEPS 再试。"
+        self._emit("final", {"agent": self.name, "text": text})
+        if self.trace:
+            self.trace.final(self.name, text)
+        return text
+
+    # -- 内部 --------------------------------------------------------------
+    def _execute(self, call: dict, step: int) -> None:
+        name = call.get("name", "")
+        args = call.get("arguments", {}) or {}
+        t = self.tools.get(name)
+        elapsed = 0
+
+        if t is None:
+            result = f"[错误] 没有名为 {name} 的工具。可用工具：{', '.join(self.tools)}"
+        elif "__raw__" in args:
+            result = f"[错误] 参数不是合法 JSON，请重新调用。原始内容：{str(args['__raw__'])[:200]}"
+        else:
+            t0 = time.time()
+            try:
+                result = t.fn(**args)
+            except TypeError as e:
+                result = f"[错误] 参数不匹配：{e}。请检查参数名和类型。"
+            except PermissionError as e:
+                result = f"[错误] 权限不足：{e}"
+            except Exception as e:  # noqa: BLE001 任何工具异常都不能让整个 Agent 崩掉
+                result = f"[错误] {type(e).__name__}: {e}"
+            elapsed = int((time.time() - t0) * 1000)
+
+        result = str(result)
+        ok = not result.startswith("[错误]")
+        self.messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": result})
+
+        if self.trace:
+            self.trace.tool(self.name, step, name, args, ok, elapsed, result)
+        self._emit(
+            "tool",
+            {"agent": self.name, "step": step, "name": name, "args": args,
+             "ok": ok, "result": result, "ms": elapsed},
+        )
+
+    def _guard_repeat(self) -> None:
+        """同一个工具 + 同一组参数连续调 3 次以上，就提醒模型换个思路。
+
+        没有这道闸，模型有时会在失败的调用上无限打转。
+        """
+        key = json.dumps(self.messages[-1].get("content", ""), ensure_ascii=False)[:200]
+        self._repeat[key] = self._repeat.get(key, 0) + 1
+        if self._repeat[key] == 3:
+            self.messages.append(
+                {"role": "user", "content": "你已经在重复同样的工具调用。请换一种方法，或者直接给出结论。"}
+            )
+
+    def _trim(self) -> None:
+        """上下文超预算时，从最老的一轮开始丢（保留 system 和最新消息）。
+
+        这是"上下文超了怎么办"的答案：丢最老的 assistant + 它的 tool 结果，
+        而不是把整段对话清空。
+        """
+        while self._estimate() > self.cfg.token_budget and len(self.messages) > 4:
+            idx = next(
+                (i for i, m in enumerate(self.messages) if i > 0 and m.get("role") == "assistant"),
+                None,
+            )
+            if idx is None:
+                break
+            del self.messages[idx]
+            while idx < len(self.messages) and self.messages[idx].get("role") == "tool":
+                del self.messages[idx]
+            self._emit("trim", {"agent": self.name, "messages": len(self.messages)})
+
+    def _estimate(self) -> int:
+        """粗略估 token：中文约 1 字 1 token，英文约 4 字符 1 token，这里统一按 2 字符 1 token 估。"""
+        chars = sum(len(json.dumps(m, ensure_ascii=False)) for m in self.messages)
+        return chars // 2
+
+    def _emit(self, kind: str, data: dict) -> None:
+        if self.on_event:
+            self.on_event(kind, data)
+
+    # -- 调试 --------------------------------------------------------------
+    def describe(self) -> str:
+        lines = [f"Agent: {self.name}", f"模型: {self.cfg.model}",
+                 f"最大步数: {self.max_steps}", "工具:"]
+        for t in self.tools.values():
+            lines.append(f"  - {t.name:<16} [{t.source}] {t.description[:40]}")
+        return "\n".join(lines)

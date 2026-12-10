@@ -1,0 +1,19 @@
+# 私密配置（含 API Key）
+.env
+
+# 运行时产物
+runs/
+workspace/*
+!workspace/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
