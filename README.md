@@ -24,6 +24,7 @@ Refactorer 修完才提交。全程 49 步、68 次工具调用、0 次失败，
 python run.py check    # 先验一下模型配置能不能用（连通性 + 工具调用）
 python run.py demo     # 完整演示：基线测试 -> Agent 重构 -> 验收 -> git 记录
 python run.py web      # 网页版：左边 diff，右边 Agent 对话流
+python run.py use "D:\code\myproj"   # 换成你自己的项目（复制副本，不动原目录）
 ```
 
 Windows 上也可以直接双击 `run.bat`。支持任意 Python 3.9+（已在 3.11 和 3.14 上实测），

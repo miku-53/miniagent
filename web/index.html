@@ -170,9 +170,12 @@ function renderDiff(text){
     return `<span class="${cls}">${esc(l)}</span>`;
   }).join("\n");
 }
-function renderFiles(list){
-  $("files").innerHTML = list.map(f=>`<div class="f-item" data-path="${esc(f)}">📄 ${esc(f)}</div>`).join("")
-                       || '<div class="f-item">(空仓库)</div>';
+function renderFiles(list, source){
+  const head = source
+    ? `<div class="f-head"><span>工作副本来源：${esc(source)}</span></div>`
+    : "";
+  $("files").innerHTML = head + (list.map(f=>`<div class="f-item" data-path="${esc(f)}">📄 ${esc(f)}</div>`).join("")
+                       || '<div class="f-item">(空仓库)</div>');
   $("files").querySelectorAll(".f-item[data-path]").forEach(el => {
     el.onclick = () => openFile(el.dataset.path);
   });
@@ -206,7 +209,7 @@ function setTests(summary){
 async function loadState(){
   try{
     const s = await (await fetch("/api/state")).json();
-    renderDiff(s.diff); renderFiles(s.files); setTests(s.tests);
+    renderDiff(s.diff); renderFiles(s.files, s.source); setTests(s.tests);
     $("glog").textContent = s.log;
   }catch(e){ $("diff").textContent = "加载失败：" + e; }
 }

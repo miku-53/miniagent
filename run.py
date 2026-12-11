@@ -35,7 +35,18 @@ for _stream in (sys.stdout, sys.stderr):
 from miniagent.agents import build_basic, build_tech_lead
 from miniagent.config import get_config
 from miniagent.llm import make_llm
-from miniagent.repoutil import REPO, ensure_repo, git, reset_repo, run_tests
+from miniagent.repoutil import (
+    DEMO_DIR,
+    REPO,
+    clear_source,
+    current_source,
+    ensure_repo,
+    export_project,
+    git,
+    reset_repo,
+    run_tests,
+    use_project,
+)
 from miniagent.trace import Trace, latest_trace, render
 
 BANNER = r"""
@@ -380,9 +391,58 @@ def cmd_check(args) -> int:
 
 
 def cmd_reset(args) -> int:
+    if getattr(args, "demo", False):
+        clear_source()
+        print("已切回内置 demo")
+    else:
+        src = current_source()
+        if src != DEMO_DIR:
+            print(f"当前种子：{src}")
+            print("（想切回内置 demo 用：python run.py reset --demo）")
     print(reset_repo())
     print()
-    print(run_tests())
+    print(run_tests(detail=False))
+    return 0
+
+
+def cmd_use(args) -> int:
+    """把用户自己的项目设为工作副本的来源。"""
+    print(f"把「{args.path}」设为工作仓库的来源…")
+    msg = use_project(args.path)
+    print(msg)
+    if msg.startswith("[错误]"):
+        return 1
+
+    src = current_source()
+    if not (src / "tests").is_dir():
+        print()
+        print("[提示] 这个目录里没有 tests/ 子目录：")
+        print("       1) Agent 改完代码没法自动验证（run_tests 会返回 0 个测试）")
+        print("       2) tests/ 是防止它「改测试作弊」的那层护栏，没有就少一道保护")
+        print("       建议先补一个 tests/ 目录，再让它动手")
+
+    print()
+    print(run_tests(detail=False))
+    print()
+    print("接下来可以： python run.py web")
+    print("             python run.py ask \"把 xxx 改成 yyy\"")
+    print()
+    print("改完之后：先看左边的 Diff 确认没问题，再导出到一个**新目录**：")
+    print("    python run.py export \"%s_fixed\"" % src)
+    print("确认无误后，再把它覆盖回原目录（建议先备份）。")
+    print("Agent 只改 workspace/repo 里的副本，你的原目录一个字节都不会动。")
+    return 0
+
+
+def cmd_export(args) -> int:
+    """把工作仓库里改好的代码导出到指定目录。"""
+    summary = run_tests(detail=False)
+    print(summary)
+    if "0 失败" not in summary and "没找到测试" not in summary:
+        print("\n[警告] 测试还没全过。2 秒后仍然导出，不想导出现在按 Ctrl+C。")
+        time.sleep(2)
+    print()
+    print(export_project(args.path))
     return 0
 
 
@@ -432,7 +492,12 @@ def main() -> int:
     sub.add_parser("tools", help="列出所有工具")
     sp = sub.add_parser("trace", help="查看轨迹")
     sp.add_argument("path", nargs="?", default="")
-    sub.add_parser("reset", help="重置工作仓库")
+    sp = sub.add_parser("reset", help="重置工作仓库")
+    sp.add_argument("--demo", action="store_true", help="切回内置 demo 当种子")
+    sp = sub.add_parser("use", help="用你自己的项目当工作仓库")
+    sp.add_argument("path", help="你项目所在的目录，例如 \"D:\\code\\myproj\"")
+    sp = sub.add_parser("export", help="把改好的代码导出到目录")
+    sp.add_argument("path", help="导出到哪个目录（可以就是你的原项目）")
     sub.add_parser("check", help="检查当前模型配置能不能跑通（连通性 + 工具调用）")
     sub.add_parser("mcp", help="单独启动 Git MCP server")
     sp = sub.add_parser("web", help="打开网页版")
@@ -442,7 +507,7 @@ def main() -> int:
     handlers = {
         "ask": cmd_ask, "demo": cmd_demo, "eval": cmd_eval, "tools": cmd_tools,
         "trace": cmd_trace, "reset": cmd_reset, "mcp": cmd_mcp, "web": cmd_web,
-        "check": cmd_check,
+        "check": cmd_check, "use": cmd_use, "export": cmd_export,
     }
     handler = handlers.get(args.cmd, cmd_chat)
     try:

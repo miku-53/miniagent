@@ -24,7 +24,16 @@ from urllib.parse import parse_qs, urlparse
 from miniagent.agents import build_tech_lead
 from miniagent.config import get_config
 from miniagent.llm import make_llm
-from miniagent.repoutil import REPO, ensure_repo, git, list_repo_files, repo_path, reset_repo, run_tests
+from miniagent.repoutil import (
+    REPO,
+    current_source,
+    ensure_repo,
+    git,
+    list_repo_files,
+    repo_path,
+    reset_repo,
+    run_tests,
+)
 from miniagent.trace import Trace
 
 ROOT = Path(__file__).resolve().parent
@@ -62,6 +71,7 @@ def snapshot() -> dict:
         "log": log.strip() or "(还没有提交)",
         "files": list_repo_files(),
         "repo": str(REPO),
+        "source": str(current_source()),
     }
 
 

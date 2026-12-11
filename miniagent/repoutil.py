@@ -5,7 +5,11 @@
 2. 它本身是一个 git 仓库，这样 MCP 的 Git 工具才有东西可以 diff / log / commit，
    "改了什么"才有客观证据。
 
-流程：demo/（干净种子） --复制--> workspace/repo（git init + 初始提交）
+种子目录（SOURCE）可以是内置的 demo/，也可以是用户自己的项目：
+    python run.py use "C:\\我的项目"   -> 之后 reset / web 都以它为种子
+    python run.py reset --demo        -> 切回内置 demo
+
+流程：种子目录 --复制--> workspace/repo（git init + 初始提交）
 """
 
 from __future__ import annotations
@@ -22,8 +26,89 @@ from .config import WORKSPACE
 
 DEMO_DIR = WORKSPACE.parent / "demo"
 REPO = WORKSPACE / "repo"
+SOURCE_FILE = WORKSPACE / ".source"     # 记住当前用的是哪个种子目录
 
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache"}
+
+_COPY_IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc", ".git", ".pytest_cache")
+
+
+def current_source() -> Path:
+    """当前用哪份代码当种子（默认 demo/）。"""
+    try:
+        if SOURCE_FILE.exists():
+            p = Path(SOURCE_FILE.read_text(encoding="utf-8").strip())
+            if p.is_dir():
+                return p
+    except OSError:
+        pass
+    return DEMO_DIR
+
+
+def set_source(path: Path) -> None:
+    WORKSPACE.mkdir(parents=True, exist_ok=True)
+    SOURCE_FILE.write_text(str(path), encoding="utf-8")
+
+
+def use_project(path: str) -> str:
+    """把用户自己的项目设为工作副本的来源，并立刻重置一次。"""
+    src = Path(path).expanduser()
+    if not src.exists():
+        return f"[错误] 路径不存在：{src}"
+    if not src.is_dir():
+        return f"[错误] 这不是一个目录：{src}"
+
+    src = src.resolve()
+    if src == REPO or REPO in src.parents:
+        return "[错误] 不能用工作仓库自己当来源"
+
+    files = [p for p in src.rglob("*") if p.is_file() and ".git" not in p.parts]
+    if not files:
+        return f"[错误] 目录是空的：{src}"
+    if len(files) > 5000:
+        return f"[错误] 文件太多（{len(files)} 个），请先挑一个子目录"
+
+    set_source(src)
+    return reset_repo(src)
+
+
+def clear_source() -> None:
+    """切回内置 demo。"""
+    try:
+        SOURCE_FILE.unlink()
+    except OSError:
+        pass
+
+
+def export_project(target: str) -> str:
+    """把工作仓库里改好的代码导出到一个目录（默认不动你的原项目）。
+
+    Agent 改的是 workspace/repo 里的副本，原项目一个字节都没动。
+    确认没问题再导出回去，这就是"先看不改"的安全边界。
+    """
+    dst = Path(target).expanduser()
+    if dst.exists() and not dst.is_dir():
+        return f"[错误] 目标不是目录：{dst}"
+    if not REPO.exists():
+        return "[错误] 还没有工作仓库，先跑一次 python run.py reset"
+    if dst.resolve() == REPO or REPO in dst.resolve().parents:
+        return "[错误] 不能导出到工作仓库自己头上"
+
+    dst.mkdir(parents=True, exist_ok=True)
+    count = 0
+    for p in REPO.rglob("*"):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(REPO)
+        if rel.parts[0] in {".git", "__pycache__"}:
+            continue
+        if rel.as_posix() == ".gitignore":     # 这个是我们加的，别盖掉你原来的
+            continue
+        out = dst / rel
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p, out)
+        count += 1
+    return f"已导出 {count} 个文件到 {dst}"
 
 
 def child_env() -> dict:
@@ -86,11 +171,17 @@ def _ensure_git_identity() -> None:
         git("config", "user.name", "miniagent")
 
 
-def reset_repo() -> str:
-    """把 demo/ 复制成一份新的仓库，并做一次初始提交。"""
+def reset_repo(source: Path | None = None) -> str:
+    """把种子目录复制成一份新的工作仓库，并做一次初始提交。
+
+    种子默认是内置 demo/，用 `run.py use <路径>` 换成用户自己的项目。
+    """
+    src = Path(source) if source else current_source()
+    if not src.is_dir():
+        src = DEMO_DIR
     if REPO.exists():
         shutil.rmtree(REPO, onerror=_force_remove)
-    shutil.copytree(DEMO_DIR, REPO, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    shutil.copytree(src, REPO, ignore=_COPY_IGNORE)
 
     # 跑测试会产生 __pycache__，不忽略的话会被提交进仓库，diff 会变脏
     (REPO / ".gitignore").write_text("__pycache__/\n*.pyc\n", encoding="utf-8")
@@ -98,10 +189,10 @@ def reset_repo() -> str:
     git("init", "-q", "-b", "main")
     _ensure_git_identity()
     git("add", "-A")
-    code, out = git("commit", "-q", "-m", "初始提交：遗留代码 + 10 个测试（6 个失败）")
+    code, out = git("commit", "-q", "-m", f"初始提交：{src.name}")
     if code != 0:
         return f"仓库初始化失败：{out}"
-    return f"仓库已重置：{REPO}"
+    return f"仓库已重置：{REPO}（来源：{src}）"
 
 
 def ensure_repo() -> str:
@@ -128,24 +219,36 @@ def run_tests(timeout: int = 60, detail: bool = True) -> str:
 
     detail=False 时只返回摘要（演示时打印基线用，不然满屏 traceback）。
     """
-    proc = subprocess.run(
-        [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", ".", "-v"],
-        cwd=str(REPO),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout,
-        env=child_env(),
-    )
-    out = (proc.stdout or "") + (proc.stderr or "")
+    def _discover(extra: list[str]) -> tuple[str, int]:
+        proc = subprocess.run(
+            [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v", *extra],
+            cwd=str(REPO),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            env=child_env(),
+        )
+        out = (proc.stdout or "") + (proc.stderr or "")
+        m = re.search(r"Ran (\d+) tests?", out)
+        return out, int(m.group(1)) if m else 0
 
-    ran = re.search(r"Ran (\d+) tests?", out)
-    total = int(ran.group(1)) if ran else 0
+    # -t . 要求 tests/ 是个包（有 __init__.py）。用户自己的项目经常没有，
+    # 那就退回不带 -t 的写法，unittest 会把 tests/ 自己当顶层目录。
+    out, total = _discover(["-t", "."])
+    if total == 0:
+        out2, total2 = _discover([])
+        if total2 > 0:
+            out, total = out2, total2
 
     failed_names = re.findall(r"^(?:FAIL|ERROR): (\S+)", out, flags=re.MULTILINE)
     bad = len(failed_names)
     passed = max(0, total - bad)
+
+    if total == 0:
+        return ("没找到测试。检查一下 tests/ 目录下有没有 test_*.py，"
+                "或者这个项目不是用 unittest 写的。")
 
     head = f"测试结果：{passed} 通过 / {bad} 失败（共 {total}）"
     if bad:
