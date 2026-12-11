@@ -65,6 +65,17 @@ def snapshot() -> dict:
     }
 
 
+class QuietServer(ThreadingHTTPServer):
+    """浏览器关页面时会抛 ConnectionResetError，这是正常现象，
+    默认实现会把整个 traceback 打到控制台，看起来像崩了。这里吞掉它。"""
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError, ConnectionAbortedError)):
+            return
+        super().handle_error(request, client_address)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -157,7 +168,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main(port: int = 8000) -> int:
-    ensure_repo()
+    # 每次启动都把工作仓库恢复成"4 通过 / 6 失败"，保证演示从同一个起点开始
+    print(reset_repo())
     try:
         _ensure_mcp()
     except Exception as e:  # noqa: BLE001
@@ -165,7 +177,7 @@ def main(port: int = 8000) -> int:
 
     for p in (port, port + 1, port + 2):   # 端口被占就顺延
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", p), Handler)
+            server = QuietServer(("127.0.0.1", p), Handler)
             break
         except OSError:
             continue

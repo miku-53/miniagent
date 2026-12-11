@@ -128,7 +128,9 @@ class MockLLM:
 
         # 已经有工具结果了 -> 直接给最终答案
         if tool_results:
-            content = "（离线模拟）根据工具返回结果：\n" + str(tool_results[-1].get("content", ""))[:600]
+            last = str(tool_results[-1].get("content", ""))
+            # 子 Agent 的答复可能本身带这个前缀，别套娃
+            content = last if last.startswith("（离线模拟）") else "（离线模拟）根据工具返回结果：\n" + last[:600]
             return self._final(content, messages)
 
         picked = self._pick(task, names)
@@ -167,8 +169,6 @@ class MockLLM:
         return ""
 
     def _pick(self, task: str, names: set[str]) -> tuple[str, dict] | None:
-        t = task.lower()
-
         # 主管：要改代码就得委派
         if "delegate" in names and any(k in task for k in ("重构", "改", "修", "提交")):
             return "delegate", {"worker": "refactorer", "task": task}

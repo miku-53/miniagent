@@ -211,7 +211,7 @@ def cmd_demo(args) -> int:
         print("=" * 74)
         print("【2】验收：再跑一遍测试（这一步不是 Agent 跑的，是我直接跑的）")
         print("-" * 74)
-        print(run_tests())
+        print(run_tests(detail=False))
         print()
 
         # ④ git 记录

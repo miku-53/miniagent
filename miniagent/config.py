@@ -56,7 +56,6 @@ class Config:
         # --- Agent 行为 ---
         self.max_steps = int(os.getenv("AGENT_MAX_STEPS", "12"))
         self.token_budget = int(os.getenv("AGENT_TOKEN_BUDGET", "48000"))
-        self.max_tool_chars = int(os.getenv("AGENT_MAX_TOOL_CHARS", "4000"))
 
         # --- 计费（元 / 百万 token），只用于估算展示 ---
         self.price_in = float(os.getenv("AGENT_PRICE_IN", "1.0"))
