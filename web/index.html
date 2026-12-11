@@ -117,7 +117,7 @@
   <span>当前项目（副本）：</span><code id="srcpath">—</code>
   <span class="sp"></span>
   <a id="btnuse" title="选一个文件夹，会复制一份到 workspace/repo，Agent 只改副本">浏览文件夹并导入…</a>
-  <a id="btnexport" title="把副本里改好的代码导出到一个目录（建议先导到新目录，确认后再覆盖原项目）">导出改动…</a>
+  <a id="btnexport" title="选一个目录，会在里面新建 xxx_fixed 文件夹放改好的代码（原项目不受影响）">导出改动…</a>
   <a id="btndemo" style="display:none">回到内置 demo</a>
 </div>
 
@@ -250,13 +250,15 @@ async function renderRuns(){
   }catch(e){ $("runs").innerHTML = '<div class="f-item">读取失败：' + esc(String(e)) + '</div>'; }
 }
 
-/* 测试通过率：主验收（甲方 tests/）和自动测试分开显示，避免"分母变了"。 */
+/* 测试通过率：主验收（甲方 tests/）和自动测试分开显示，避免"分母变了"。
+   注意：用户自己的项目可能根本没有 tests/，只有 Agent 写的 tests_auto/。 */
 function setTests(counts, summary){
-  if (counts && counts.tests) {
-    const t = counts.tests;
-    let s = `主验收 ${t.passed}/${t.total}`;
-    if (counts.tests_auto) s += `　自动测试 ${counts.tests_auto.passed}/${counts.tests_auto.total}`;
-    $("tests").textContent = s;
+  if (counts && (counts.tests || counts.tests_auto)) {
+    const parts = [];
+    if (counts.tests) parts.push(`主验收 ${counts.tests.passed}/${counts.tests.total}`);
+    if (counts.tests_auto) parts.push(`自动测试 ${counts.tests_auto.passed}/${counts.tests_auto.total}`);
+    $("tests").textContent = parts.join("　");
+    const t = counts.tests || counts.tests_auto;
     $("tests").className = t.failed === 0 ? "pass" : "fail";
     return;
   }
@@ -530,15 +532,37 @@ $("btndemo").onclick = async () => {
   $("status").textContent = "空闲";
 };
 
-/* 把副本里改好的代码导出到某个目录 */
+/* 导出改动：也走系统文件夹对话框——先选父目录，再自动建 xxx_fixed 子文件夹 */
 $("btnexport").onclick = async () => {
   if (running) { alert("先等它跑完，或者点「停止」。"); return; }
-  const def = ($("srcpath").textContent || "output") + "_fixed";
-  const p = prompt("导出到哪个目录？\n建议先导到新的目录，确认没问题再覆盖你的原项目。", def);
-  if (!p) return;
+
+  const title = "选择导出位置（会在这个目录下新建一个 xxx_fixed 文件夹）";
+  $("status").textContent = "选择导出位置…（屏幕上会弹出窗口）";
+  let parent = null;
+  try {
+    const r = await (await fetch("/api/pick?title=" + encodeURIComponent(title))).json();
+    if (r.ok && r.path) parent = r.path;
+    else if (r.cancelled) { $("status").textContent = "空闲"; return; }
+  } catch(e) { /* 退回手输 */ }
+
+  if (!parent) {
+    parent = prompt("系统对话框用不了，手动输入导出位置的父目录：");
+    if (!parent) { $("status").textContent = "空闲"; return; }
+  }
+
+  const srcName = (($("srcpath").textContent || "output")
+    .replace(/[\\/]+$/, "").split(/[\\/]/).pop()) || "output";
+  const sep = parent.includes("\\") && !parent.includes("/") ? "\\" : "/";
+  const target = parent.replace(/[\\/]+$/, "") + sep + srcName + "_fixed";
+
+  if (!confirm("将导出到：\n" + target + "\n\n会新建这个文件夹，你的原项目不受影响。\n继续吗？")) {
+    $("status").textContent = "空闲";
+    return;
+  }
+
   $("status").textContent = "导出中…";
   try {
-    const r = await (await fetch("/api/export?path=" + encodeURIComponent(p))).json();
+    const r = await (await fetch("/api/export?path=" + encodeURIComponent(target))).json();
     applyState(r);
     $("log").innerHTML = `<div class="ev ${r.ok ? "ok" : "bad"}">${esc(r.message)}</div>`;
     $("status").textContent = r.ok ? "已导出" : "导出失败";

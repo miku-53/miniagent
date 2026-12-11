@@ -100,7 +100,9 @@ def export_project(target: str) -> str:
         if not p.is_file():
             continue
         rel = p.relative_to(REPO)
-        if rel.parts[0] in {".git", "__pycache__"}:
+        # 注意：要检查**每一层**路径，不能只看第一段，
+        # 否则 app/__pycache__/x.pyc 这种会被一起导出去。
+        if any(part in SKIP_DIRS for part in rel.parts):
             continue
         if rel.as_posix() == ".gitignore":     # 这个是我们加的，别盖掉你原来的
             continue

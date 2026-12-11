@@ -59,24 +59,31 @@ USER_TASK = (
 
 
 # 用独立进程弹系统文件夹选择框：Tk 必须在主线程里跑，不能塞进 HTTP 处理线程。
-_PICK_SCRIPT = """
-import tkinter as tk
-from tkinter import filedialog
-root = tk.Tk()
-root.withdraw()
-root.attributes("-topmost", True)
-root.update()
-path = filedialog.askdirectory(title="选择你的项目文件夹（里面有代码的那个）")
-root.destroy()
-print(path or "", end="")
-"""
+_PICK_SCRIPT = (
+    "import tkinter as tk\n"
+    "from tkinter import filedialog\n"
+    "root = tk.Tk()\n"
+    "root.withdraw()\n"
+    "root.attributes('-topmost', True)\n"
+    "root.update()\n"
+    "path = filedialog.askdirectory(title=__TITLE__)\n"
+    "root.destroy()\n"
+    "print(path or '', end='')\n"
+)
+
+DEFAULT_PICK_TITLE = "选择你的项目文件夹（里面有代码的那个）"
 
 
-def pick_folder() -> dict:
-    """弹系统文件夹选择框，返回 {"ok": True, "path": ...} 或 {"ok": False, ...}。"""
+def pick_folder(title: str = DEFAULT_PICK_TITLE) -> dict:
+    """弹系统文件夹选择框，返回 {"ok": True, "path": ...} 或 {"ok": False, ...}。
+
+    title 会被 repr() 转成安全的 Python 字符串字面量再拼进临时脚本，
+    避免用户从 URL 传进来的内容破坏脚本语法。
+    """
+    script = _PICK_SCRIPT.replace("__TITLE__", repr(title or DEFAULT_PICK_TITLE))
     try:
         proc = subprocess.run(
-            [sys.executable, "-c", _PICK_SCRIPT],
+            [sys.executable, "-c", script],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -240,7 +247,8 @@ class Handler(BaseHTTPRequestHandler):
             data.update({"ok": not msg.startswith("[错误]"), "message": msg})
             self._json(data)
         elif path == "/api/pick":
-            self._json(pick_folder())
+            title = (query.get("title", [""])[0] or "").strip()
+            self._json(pick_folder(title or DEFAULT_PICK_TITLE))
         elif path == "/api/use":
             p = (query.get("path", [""])[0] or "").strip()
             data = snapshot()
