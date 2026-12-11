@@ -61,6 +61,8 @@
   .f-item:hover{background:var(--panel2);color:var(--text)}
   .f-item .view,.f-item .del{margin-left:10px;color:var(--blue);font-size:11.5px}
   .f-item .del{color:var(--red)}
+  .f-item .cdiff,.f-item .play{margin-left:10px;color:var(--blue);font-size:11.5px}
+  .f-item .hash{font-family:Consolas,monospace;font-size:11px;color:var(--dim);margin-right:8px}
   .f-head{display:flex;align-items:center;gap:12px;padding:8px 14px;color:var(--dim);
           font-size:12px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel)}
   .f-head a{color:var(--blue);cursor:pointer;text-decoration:none}
@@ -162,7 +164,8 @@
       <pre id="diff">(加载中…)</pre>
       <div id="files" style="display:none"></div>
       <div id="fileview" style="display:none"></div>
-      <pre id="glog" style="display:none"></pre>
+      <div id="glog" style="display:none"></div>
+      <div id="commits" style="display:none"></div>
       <div id="runs" style="display:none"></div>
     </div>
   </section>
@@ -361,7 +364,7 @@ function setTests(counts, summary){
   $("tests").className = (m && m[2] === "0") ? "pass" : "fail";
 }
 
-const EXPECTED_API = 6;      // 和后端 webui.API_VERSION 对应；对不上说明要重启服务
+const EXPECTED_API = 7;      // 和后端 webui.API_VERSION 对应；对不上说明要重启服务
 
 function applyState(s){
   if(!s) return;
@@ -373,11 +376,6 @@ function applyState(s){
   if (typeof s.diff === "string") renderDiff(s.diff);
   if (s.files) renderFiles(s.files, s.source);
   if (s.tests || s.counts) setTests(s.counts, s.tests);
-  if (typeof s.log === "string") {
-    $("glog").textContent =
-      "（这里是「本地副本」的 git 提交历史，只在你电脑上，不会推送到 GitHub）\n" +
-      "（副本位置：" + (s.repo || "workspace/repo") + "）\n\n" + s.log;
-  }
   if (s.source) $("srcpath").textContent = s.source;
   if (s.total) {
     $("totalcost").textContent = (s.total.cost || 0).toFixed(3);
@@ -634,6 +632,40 @@ $("stop").onclick = async () => {
   try { await fetch("/api/cancel"); } catch(e) { /* 忽略 */ }
 };
 
+/* 提交记录：每个提交都能看改动 / 回放那一轮的过程 */
+async function renderCommits(){
+  try{
+    const r = await (await fetch("/api/commits")).json();
+    if (!r.items.length) { $("commits").innerHTML = '<div class="f-item">(还没有提交)</div>'; return; }
+    const rows = r.items.map(it => {
+      const play = it.trace
+        ? `<a class="play" data-trace="${esc(it.trace)}">回放</a>`
+        : `<span class="dim" style="margin-left:10px">无运行记录</span>`;
+      return `<div class="f-item">
+        <code class="hash">${esc(it.hash)}</code>
+        <b>${esc(it.subject)}</b>
+        <span class="dim">${esc(it.time)}</span>
+        <a class="cdiff" data-hash="${esc(it.hash)}">看改动</a>${play}
+      </div>`;
+    }).join("");
+    $("commits").innerHTML =
+      `<div class="f-head"><span>本地副本的提交历史（只在你这台电脑上，不会推送到 GitHub）· 共 ${r.items.length} 条</span></div>`
+      + rows;
+    $("commits").querySelectorAll(".play").forEach(a => a.onclick = () => replayRun(a.dataset.trace));
+    $("commits").querySelectorAll(".cdiff").forEach(a => a.onclick = () => showCommitDiff(a.dataset.hash));
+  }catch(e){
+    $("commits").innerHTML = '<div class="f-item">读取失败：' + esc(String(e)) + '</div>';
+  }
+}
+
+async function showCommitDiff(hash){
+  try{
+    const r = await (await fetch("/api/commit-diff?hash=" + encodeURIComponent(hash))).json();
+    document.querySelector('[data-tab="diff"]').click();
+    renderDiff(r.ok ? r.diff : ("读取失败：" + r.message));
+  }catch(e){ alert("读取失败：" + e); }
+}
+
 /* 显示示例任务按钮（点一下填进输入框） */
 $("log").addEventListener("click", e => {
   const chip = e.target.closest && e.target.closest(".chip");
@@ -750,10 +782,11 @@ document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
   const k = t.dataset.tab;
   $("diff").style.display     = k === "diff"  ? "block" : "none";
   $("files").style.display    = k === "files" ? "block" : "none";
-  $("glog").style.display     = k === "log"   ? "block" : "none";
+  $("commits").style.display  = k === "log"   ? "block" : "none";
   $("runs").style.display     = k === "runs"  ? "block" : "none";
   $("fileview").style.display = "none";
   if (k === "runs") renderRuns();
+  if (k === "log") renderCommits();
 });
 
 loadState();
@@ -765,6 +798,10 @@ const _q = new URLSearchParams(location.search);
 if (_q.get("task")) $("task").value = _q.get("task");
 if (_q.get("autorun") === "1") setTimeout(run, 400);
 if (_q.get("replay")) setTimeout(() => replayRun(_q.get("replay")), 400);
+if (_q.get("tab")) setTimeout(() => {
+  const t = document.querySelector(`.tab[data-tab="${_q.get("tab")}"]`);
+  if (t) t.click();
+}, 500);
 </script>
 </body>
 </html>

@@ -49,7 +49,112 @@ INDEX = ROOT / "web" / "index.html"
 
 # 前后端版本号：前端每次刷新都会拿最新的 HTML，但后端是启动时的那个进程。
 # 两边对不上时前端会提示"需要重启"，避免出现"点了没反应/接口 404"这种哑谜。
-API_VERSION = 6
+API_VERSION = 7
+
+# 提交 hash -> 那一次运行的轨迹文件名。存在 runs/.commits.json 里，
+# 这样「提交记录」里每个提交都能点开回放对应的过程。
+COMMIT_MAP = RUNS / ".commits.json"
+
+
+def load_commit_map() -> dict:
+    try:
+        return json.loads(COMMIT_MAP.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def save_commit_map(m: dict) -> None:
+    try:
+        COMMIT_MAP.write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def backfill_commit_map(tolerance: int = 300) -> int:
+    """给老提交补上"这条提交是哪次运行产生的"。
+
+    做法：拿提交时间和每条轨迹的**最后一条事件时间**比，差在 5 分钟内就认。
+    只补没有记录的；返回补了多少条。
+    """
+    mapping = load_commit_map()
+    code, out = git("log", "-30", "--pretty=%h|%ct")
+    if code != 0 or not out.strip():
+        return 0
+
+    def trace_end(name: str) -> float | None:
+        p = RUNS / name
+        try:
+            with p.open("rb") as f:                   # 只读文件末尾，别整本读
+                f.seek(0, os.SEEK_END)
+                size = f.tell()
+                f.seek(max(0, size - 4000))
+                tail = f.read().decode("utf-8", "ignore")
+        except OSError:
+            return None
+        for line in reversed(tail.strip().splitlines()):
+            try:
+                ts = json.loads(line).get("ts")
+                return time.mktime(time.strptime(ts, "%Y-%m-%d %H:%M:%S"))
+            except Exception:  # noqa: BLE001
+                continue
+        return None
+
+    traces = {p.name: trace_end(p.name) for p in RUNS.glob("*.jsonl")}
+    added = 0
+    for line in out.strip().splitlines():
+        try:
+            h, ct = line.split("|", 1)
+            ct = int(ct)
+        except ValueError:
+            continue
+        if h in mapping:
+            continue
+        best, best_gap = None, tolerance + 1
+        for name, end in traces.items():
+            if end is None:
+                continue
+            gap = abs(end - ct)
+            if gap < best_gap:
+                best, best_gap = name, gap
+        if best:
+            mapping[h] = {"trace": best, "time": "", "task": ""}
+            added += 1
+    if added:
+        save_commit_map(mapping)
+    return added
+
+
+def commits_list(limit: int = 20) -> dict:
+    """本地副本的提交历史 + 每个提交对应的运行轨迹（如果有）。"""
+    code, out = git("log", f"-{limit}", "--no-color",
+                    "--pretty=format:%h|%s|%ad", "--date=format:%m-%d %H:%M")
+    mapping = load_commit_map()
+    items = []
+    for line in (out or "").splitlines():
+        parts = line.split("|", 2)
+        if len(parts) < 3:
+            continue
+        h, subject, when = parts
+        rec = mapping.get(h) or {}
+        # 初始提交是导入项目时建的，不是某次运行的产物，别给它挂运行记录
+        trace = None if subject.startswith("初始提交") else rec.get("trace")
+        items.append({
+            "hash": h,
+            "subject": subject,
+            "time": when,
+            "trace": trace,
+            "task": rec.get("task"),
+        })
+    return {"items": items, "repo": str(REPO)}
+
+
+def commit_diff(sha: str, limit: int = 20000) -> dict:
+    if not sha or not all(c in "0123456789abcdef" for c in sha.lower()):
+        return {"ok": False, "diff": "", "message": "[错误] 提交号不合法"}
+    code, out = git("show", "--no-color", "--stat", "--patch", sha)
+    if code != 0 or not out.strip():
+        return {"ok": False, "diff": "", "message": f"[错误] 找不到提交 {sha}"}
+    return {"ok": True, "diff": out[:limit], "message": ""}
 
 DEMO_TASK = (
     "重构 legacy/shop.py，让 tests/ 里的 10 个测试全部通过。"
@@ -177,7 +282,7 @@ def runs_list() -> dict:
     total = 0
     RUNS.mkdir(parents=True, exist_ok=True)
     for p in RUNS.glob("*"):
-        if not p.is_file():
+        if not p.is_file() or p.name.startswith("."):
             continue
         st = p.stat()
         total += st.st_size
@@ -275,6 +380,10 @@ class Handler(BaseHTTPRequestHandler):
                 clear_source()
             reset_repo()
             self._json(snapshot())
+        elif path == "/api/commits":
+            self._json(commits_list())
+        elif path == "/api/commit-diff":
+            self._json(commit_diff((query.get("hash", [""])[0] or "").strip()))
         elif path == "/api/runs":
             self._json(runs_list())
         elif path == "/api/trace":
@@ -355,7 +464,21 @@ class Handler(BaseHTTPRequestHandler):
                               "trace": str(trace.path), "task": task})
                 emit("tests", {"summary": run_tests(detail=False)})
 
+                _, head_before = git("rev-parse", "--short", "HEAD")
                 answer = agent.run(task)
+                _, head_after = git("rev-parse", "--short", "HEAD")
+
+                # 如果这次运行产生了新提交，记下 "提交 hash -> 轨迹文件"，
+                # 「提交记录」里就能点开回放那一轮到底做了什么。
+                head_before = (head_before or "").strip()
+                head_after = (head_after or "").strip()
+                if head_after and head_after != head_before:
+                    m = load_commit_map()
+                    m[head_after] = {"trace": trace.path.name,
+                                     "time": time.strftime("%m-%d %H:%M"),
+                                     "task": task[:120]}
+                    save_commit_map(m)
+
                 stats = trace.stats(cfg)
                 emit("answer", {"text": answer})
                 emit("stats", {"stats": stats})
@@ -381,6 +504,12 @@ def main(port: int = 8000) -> int:
     # 注意：这里**不重置**工作仓库。重启不该把用户改了半天的东西抹掉。
     # 想从 4 通过 / 6 失败 重新开始，点页面上的「重置仓库」。
     ensure_repo()
+    try:
+        n = backfill_commit_map()
+        if n:
+            print(f"[提示] 给 {n} 个历史提交补上了运行记录关联")
+    except Exception:  # noqa: BLE001
+        pass
     if git("status", "--porcelain")[1].strip():
         print("[提示] 检测到上次未提交的改动，已保留。想从头开始请点页面上的「重置仓库」。")
     else:
