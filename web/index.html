@@ -59,6 +59,14 @@
   .ev.answer{border-left:3px solid var(--blue);background:#12203a}
   .ev.answer .body{white-space:pre-wrap;margin-top:6px;color:var(--text);font-size:12.5px}
   .ev.sys{border-style:dashed;color:var(--dim);text-align:center}
+  .guide{padding:26px 30px;max-width:660px;line-height:1.85}
+  .guide h3{margin:0 0 10px;font-size:15px;color:var(--text);font-weight:700}
+  .guide p{margin:0 0 14px;color:#c3cad6;font-size:12.5px}
+  .guide b{color:var(--text)}
+  .guide ol{margin:0 0 14px;padding-left:20px;color:#c3cad6;font-size:12.5px}
+  .guide li{margin-bottom:5px}
+  .guide li b{color:var(--blue)}
+  .guide .dim{color:var(--dim);font-size:12px}
   footer{flex:0 0 auto;display:flex;gap:18px;align-items:center;padding:7px 16px;
          background:var(--panel);border-top:1px solid var(--line);font-size:11.5px;color:var(--dim)}
   .k{color:var(--text)}
@@ -94,7 +102,20 @@
 
   <section class="pane right">
     <div class="scroll"><div id="log">
-      <div class="ev sys">点「开始重构」，Agent 的每一步会实时显示在这里</div>
+      <div class="guide">
+        <h3>这是一个代码重构 Agent</h3>
+        <p>给它一段烂代码和一套测试，它自己读懂、改对、验证、提交。
+           <b>点右上角「开始重构」就能看它干活。</b></p>
+        <ol>
+          <li><b>Tech Lead</b> —— 读代码、列计划、分派任务</li>
+          <li><b>Refactorer</b> —— 真正动手改代码</li>
+          <li><b>Tester</b> —— 跑测试，不过就把原因打回去再改一轮</li>
+          <li><b>Reviewer</b> —— 挑安全漏洞，挑出来必须修掉才能提交</li>
+        </ol>
+        <p class="dim">跑的时候：右边是它每一步在干什么；左边 Diff 会从空变成红红绿绿的改动；
+           底栏的「测试」从 <b>4 通过 / 6 失败</b> 变成 <b>10 通过 / 0 失败</b> 就说明成功了。</p>
+        <p class="dim">约 2 分钟 · 约 0.3 元 · 想重来点「重置仓库」</p>
+      </div>
     </div></div>
   </section>
 </main>
