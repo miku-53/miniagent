@@ -42,7 +42,7 @@ from miniagent.repoutil import (
     test_counts,
     use_project,
 )
-from miniagent.trace import Trace
+from miniagent.trace import Trace, total_usage
 
 ROOT = Path(__file__).resolve().parent
 INDEX = ROOT / "web" / "index.html"
@@ -158,6 +158,7 @@ def snapshot() -> dict:
         "api": API_VERSION,
         "tests": run_tests(detail=False),
         "counts": test_counts(),
+        "total": total_usage(get_config()),
         "diff": diff[:20000],
         "diff_base": base[:8] if base else "",
         "log": log.strip() or "(还没有提交)",

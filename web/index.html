@@ -225,6 +225,8 @@
   <span>工具：<span class="k" id="tools">0</span></span>
   <span>tokens：<span class="k" id="tokens">0</span></span>
   <span>花费：<span class="k" id="cost">0</span> 元</span>
+  <span title="所有历史运行加起来的估算花费">总花费：<span class="k" id="totalcost">—</span> 元
+    <span class="dim" id="totalruns"></span></span>
 </footer>
 
 <script>
@@ -377,6 +379,10 @@ function applyState(s){
       "（副本位置：" + (s.repo || "workspace/repo") + "）\n\n" + s.log;
   }
   if (s.source) $("srcpath").textContent = s.source;
+  if (s.total) {
+    $("totalcost").textContent = (s.total.cost || 0).toFixed(3);
+    $("totalruns").textContent = `（${s.total.runs} 次运行）`;
+  }
   $("btndemo").style.display = s.is_demo ? "none" : "inline";
   if (s.default_task) {
     const short = s.default_task.slice(0, 30);
@@ -565,9 +571,11 @@ async function finish(){
   const fmt = c => (c && c.tests) ? `${c.tests.passed}/${c.tests.total}` : "—";
   const auto = (after && after.tests_auto)
     ? `　另加 Agent 自写测试 ${after.tests_auto.passed}/${after.tests_auto.total}` : "";
+  const totalCost = (s && s.total)
+    ? `（累计 ${(s.total.cost || 0).toFixed(3)} 元 / ${s.total.runs} 次运行）` : "";
   addEvent(
     `本次完成：主验收 <b>${esc(fmt(beforeCounts))} → ${esc(fmt(after))}</b>${auto} · ` +
-    `用时 ${secs} 秒 · 花费 ${$("cost").textContent} 元 · 改动 ${changed} 个文件`, "summary");
+    `用时 ${secs} 秒 · 花费 ${$("cost").textContent} 元${totalCost} · 改动 ${changed} 个文件`, "summary");
 }
 
 /* ---------- 执行 ---------- */

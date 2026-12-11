@@ -192,3 +192,63 @@ def _stats_from_events(events: list[dict], cfg: Config | None = None) -> dict:
 def latest_trace() -> Path | None:
     files = sorted(RUNS.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
     return files[0] if files else None
+
+
+# ---------------------------------------------------------------------------
+# 累计花费：把所有历史轨迹里的 token 加起来
+# ---------------------------------------------------------------------------
+_FILE_CACHE: dict = {}      # 文件路径 -> (mtime_ns, size, prompt_tokens, completion_tokens)
+
+
+def total_usage(cfg=None) -> dict:
+    """汇总 runs/ 下所有轨迹的 token 与花费。
+
+    按文件做缓存：只有新增或改动过的轨迹才会重新解析，
+    所以正常使用中每次只解析一个新文件，不用把几十个文件全读一遍。
+    """
+    from .config import RUNS as _RUNS
+
+    pt = ct = runs = 0
+    seen = set()
+
+    for p in _RUNS.glob("*.jsonl"):
+        key = str(p)
+        seen.add(key)
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+
+        cached = _FILE_CACHE.get(key)
+        if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+            pt += cached[2]
+            ct += cached[3]
+            runs += 1
+            continue
+
+        f_pt = f_ct = 0
+        try:
+            events = load_events(p)
+        except Exception:  # noqa: BLE001 坏文件跳过，不影响总数
+            events = []
+        for e in events:
+            if e.get("kind") == "llm":
+                f_pt += int(e.get("prompt_tokens") or 0)
+                f_ct += int(e.get("completion_tokens") or 0)
+
+        _FILE_CACHE[key] = (st.st_mtime_ns, st.st_size, f_pt, f_ct)
+        pt += f_pt
+        ct += f_ct
+        runs += 1
+
+    # 清掉已经被删除的文件的缓存
+    for gone in [k for k in _FILE_CACHE if k not in seen]:
+        _FILE_CACHE.pop(gone, None)
+
+    return {
+        "runs": runs,
+        "prompt_tokens": pt,
+        "completion_tokens": ct,
+        "total_tokens": pt + ct,
+        "cost": cfg.cost(pt, ct) if cfg else 0.0,
+    }
