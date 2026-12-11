@@ -53,8 +53,8 @@ DEMO_TASK = (
 )
 
 USER_TASK = (
-    "先读一遍项目结构和 tests/ 里的测试，找出代码里明显的问题（安全、边界、重复代码），"
-    "改掉它们并跑测试验证，最后用 git 提交。"
+    "先读一遍项目结构，找出代码里明显的问题（安全、边界、异常处理、重复代码），"
+    "把它们改掉；项目没有测试的话先补一批测试来验证。最后用 git 提交。"
 )
 
 
@@ -125,15 +125,29 @@ def _ensure_mcp() -> list[str]:
     return _mcp_names
 
 
+def baseline_commit() -> str:
+    """仓库的第一次提交（就是我们导入项目时建的那个），用它当 diff 的基线。"""
+    code, out = git("rev-list", "--max-parents=0", "HEAD")
+    lines = [x for x in (out or "").strip().splitlines() if x.strip()]
+    return lines[-1] if lines else ""
+
+
 def snapshot() -> dict:
     """当前仓库状态，前端用它渲染左侧面板。"""
     ensure_repo()
-    _, diff = git("diff", "--no-color")
+    # 关键：Agent 会把改动 commit 掉，只跑 `git diff` 就永远看不到东西。
+    # 所以拿「第一次提交 → 当前工作区」的累积 diff，这样提交过没提交过都能看到。
+    base = baseline_commit()
+    if base:
+        _, diff = git("diff", "--no-color", base)
+    else:
+        _, diff = git("diff", "--no-color")
     _, log = git("log", "--oneline", "--no-color", "-8")
     return {
         "tests": run_tests(detail=False),
         "counts": test_counts(),
         "diff": diff[:20000],
+        "diff_base": base[:8] if base else "",
         "log": log.strip() or "(还没有提交)",
         "files": list_repo_files(),
         "repo": str(REPO),

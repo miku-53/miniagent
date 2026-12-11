@@ -152,6 +152,8 @@
         </ol>
         <p class="dim">跑的时候：右边是它每一步在干什么；左边 Diff 会从空变成红红绿绿的改动；
            底栏的「测试」数字会一路变化，<b>失败数变成 0</b> 就说明成功了。</p>
+        <p class="dim">留空输入框 = 执行默认任务：<span id="deftask" style="color:#c3cad6">…</span>
+           <a id="filltask" style="color:var(--blue);cursor:pointer">填入输入框</a></p>
         <p class="dim">一次几分钟 · 想重来点「重置仓库」 · 换项目点上方的「浏览文件夹并导入…」</p>
         <p class="dim">关掉服务再打开，改到一半的东西还在（存在 workspace/repo 里），不会丢。</p>
       </div>
@@ -181,9 +183,10 @@ const pending = {};   // agent -> [执行中的卡片]，工具跑完时原地�
 /* ---------- 左侧面板 ---------- */
 function renderDiff(text){
   if(!text || !text.trim()){
-    $("diff").innerHTML = '<span class="d-meta">(当前没有未提交的改动)\n\n' +
+    $("diff").innerHTML = '<span class="d-meta">(当前还没有任何改动)\n\n' +
       '· Agent 还没开始改 —— 点右上角「开始重构」\n' +
-      '· 或者改动已经提交了 —— 去「提交记录」标签看 git log</span>';
+      '· 这里显示的是「自导入以来的全部改动」，不管提交过没提交过\n' +
+      '· 想看它分几次提交的 —— 去「提交记录」标签</span>';
     return;
   }
   $("diff").innerHTML = text.split("\n").map(l=>{
@@ -275,6 +278,14 @@ function applyState(s){
   if (typeof s.log === "string") $("glog").textContent = s.log;
   if (s.source) $("srcpath").textContent = s.source;
   $("btndemo").style.display = s.is_demo ? "none" : "inline";
+  if (s.default_task) {
+    const short = s.default_task.slice(0, 30);
+    $("task").placeholder = "输入需求，回车执行（留空 = " + short + (s.default_task.length > 30 ? "…" : "") + "）";
+    const el = $("deftask");
+    if (el) el.textContent = s.default_task;
+    const fill = $("filltask");
+    if (fill) fill.onclick = () => { $("task").value = s.default_task; $("task").focus(); };
+  }
 }
 async function loadState(){
   try{
