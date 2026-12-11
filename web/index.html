@@ -22,6 +22,9 @@
   .srcbar a{color:var(--blue);cursor:pointer}
   .srcbar a:hover{text-decoration:underline}
   .srcbar .sp{flex:1}
+  #stale{background:#3a1f1f;border-bottom:1px solid #5b2b2b;color:#ffb4b4;
+         padding:7px 16px;font-size:12px;flex:0 0 auto}
+  #stale code{color:#ffd9d9;font-family:Consolas,monospace}
   .logo{font-weight:700;font-size:15px;letter-spacing:.5px}
   .logo span{color:var(--blue)}
   .badge{font-size:11px;color:var(--dim);border:1px solid var(--line);
@@ -140,6 +143,11 @@
   <a id="btndemo" style="display:none">回到内置 demo</a>
 </div>
 
+<div id="stale" style="display:none">
+  ⚠ 后端是旧版本（页面已更新，但 Python 进程没重启）——「历史」等按钮会报错。
+  请到终端按 Ctrl+C，重新执行 <code>python run.py web</code>，再刷新页面。
+</div>
+
 <main>
   <section class="pane left">
     <div class="tabs">
@@ -247,9 +255,8 @@ function renderDiff(text){
   }).join("\n");
 }
 function renderFiles(list, source){
-  const head = source
-    ? `<div class="f-head"><span>工作副本来源：${esc(source)}</span></div>`
-    : "";
+  const head = `<div class="f-head"><span>工作副本的文件（点文件名看源码，不是你的原目录）</span></div>`
+             + (source ? `<div class="f-head"><span>来源：${esc(source)}</span></div>` : "");
   $("files").innerHTML = head + (list.map(f=>`<div class="f-item" data-path="${esc(f)}">📄 ${esc(f)}</div>`).join("")
                        || '<div class="f-item">(空仓库)</div>');
   $("files").querySelectorAll(".f-item[data-path]").forEach(el => {
@@ -286,7 +293,7 @@ async function renderRuns(){
        <span class="dim">${(it.size/1024).toFixed(1)} KB</span>
        <a class="del" data-name="${esc(it.name)}">删除</a></div>`).join("");
     $("runs").innerHTML =
-      `<div class="f-head"><span>共 ${r.count} 个文件 · ${(r.total/1048576).toFixed(2)} MB</span>
+      `<div class="f-head"><span>每次运行的轨迹文件（runs/ 目录）· 共 ${r.count} 个 · ${(r.total/1048576).toFixed(2)} MB · 删了不影响代码</span>
          <a id="clearall">全部清空</a></div>` + rows;
     $("runs").querySelectorAll(".del").forEach(a => a.onclick = async () => {
       await fetch("/api/delete?name=" + encodeURIComponent(a.dataset.name));
@@ -317,12 +324,23 @@ function setTests(counts, summary){
   $("tests").className = (m && m[2] === "0") ? "pass" : "fail";
 }
 
+const EXPECTED_API = 4;      // 和后端 webui.API_VERSION 对应；对不上说明要重启服务
+
 function applyState(s){
   if(!s) return;
+  if (typeof s.api !== "undefined" && s.api !== EXPECTED_API) {
+    $("stale").style.display = "block";
+  } else {
+    $("stale").style.display = "none";
+  }
   if (typeof s.diff === "string") renderDiff(s.diff);
   if (s.files) renderFiles(s.files, s.source);
   if (s.tests || s.counts) setTests(s.counts, s.tests);
-  if (typeof s.log === "string") $("glog").textContent = s.log;
+  if (typeof s.log === "string") {
+    $("glog").textContent =
+      "（这里是「本地副本」的 git 提交历史，只在你电脑上，不会推送到 GitHub）\n" +
+      "（副本位置：" + (s.repo || "workspace/repo") + "）\n\n" + s.log;
+  }
   if (s.source) $("srcpath").textContent = s.source;
   $("btndemo").style.display = s.is_demo ? "none" : "inline";
   if (s.default_task) {

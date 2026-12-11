@@ -47,6 +47,10 @@ from miniagent.trace import Trace
 ROOT = Path(__file__).resolve().parent
 INDEX = ROOT / "web" / "index.html"
 
+# 前后端版本号：前端每次刷新都会拿最新的 HTML，但后端是启动时的那个进程。
+# 两边对不上时前端会提示"需要重启"，避免出现"点了没反应/接口 404"这种哑谜。
+API_VERSION = 4
+
 DEMO_TASK = (
     "重构 legacy/shop.py，让 tests/ 里的 10 个测试全部通过。"
     "不许修改 tests/ 目录，不许删功能，保持公共接口不变。最后用 git 提交。"
@@ -151,6 +155,7 @@ def snapshot() -> dict:
         _, diff = git("diff", "--no-color")
     _, log = git("log", "--oneline", "--no-color", "-8")
     return {
+        "api": API_VERSION,
         "tests": run_tests(detail=False),
         "counts": test_counts(),
         "diff": diff[:20000],
