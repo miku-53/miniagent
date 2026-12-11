@@ -204,6 +204,33 @@ def ensure_repo() -> str:
     return reset_repo()
 
 
+STASH = WORKSPACE / "repo-backup"
+
+
+def stash_repo() -> bool:
+    """把当前工作仓库整份备份（评测前用）。
+
+    评测过程中会改代码，跑完要恢复现场；直接 reset 会把用户之前的提交记录一起清掉，
+    所以改成"备份 → 跑 → 还原"。
+    """
+    if not REPO.exists():
+        return False
+    if STASH.exists():
+        shutil.rmtree(STASH, onerror=_force_remove)
+    shutil.copytree(REPO, STASH, ignore=shutil.ignore_patterns("__pycache__"))
+    return True
+
+
+def restore_stash() -> bool:
+    """还原备份。"""
+    if not STASH.exists():
+        return False
+    if REPO.exists():
+        shutil.rmtree(REPO, onerror=_force_remove)
+    shutil.move(str(STASH), str(REPO))
+    return True
+
+
 def list_repo_files() -> list[str]:
     """仓库里的源码文件（跳过 .git 和缓存）。"""
     files = []

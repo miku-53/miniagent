@@ -44,7 +44,9 @@ from miniagent.repoutil import (
     export_project,
     git,
     reset_repo,
+    restore_stash,
     run_tests,
+    stash_repo,
     use_project,
 )
 from miniagent.trace import Trace, latest_trace, render
@@ -272,6 +274,9 @@ def cmd_eval(args) -> int:
         cfg.mock = True
         cfg.force_mock = True
     ensure_repo()
+    # 评测会改工作仓库（其中一道题要改代码）。先整份备份，跑完还原，
+    # 这样用户之前的改动和提交记录都不会丢。
+    stashed = stash_repo()
     llm = make_llm(cfg)
 
     mcp_names: list[str] = []
@@ -296,7 +301,8 @@ def cmd_eval(args) -> int:
     finally:
         if mcp_client:
             mcp_client.close()
-        reset_repo()          # 评测会改动仓库，跑完恢复原状
+        if stashed and restore_stash():
+            print("[提示] 评测结束，工作仓库已还原到评测前的状态")
 
 
 def cmd_tools(args) -> int:
