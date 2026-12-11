@@ -112,6 +112,9 @@ class Agent:
         elif "__raw__" in args:
             result = f"[错误] 参数不是合法 JSON，请重新调用。原始内容：{str(args['__raw__'])[:200]}"
         else:
+            # 工具执行完才发事件的话，像 delegate 这种几十秒的调用界面会一片空白，
+            # 看起来像卡死了。所以先发一个 tool_start，让外面知道"正在跑"。
+            self._emit("tool_start", {"agent": self.name, "step": step, "name": name, "args": args})
             t0 = time.time()
             try:
                 result = t.fn(**args)

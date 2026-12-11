@@ -24,7 +24,7 @@ from urllib.parse import parse_qs, urlparse
 from miniagent.agents import build_tech_lead
 from miniagent.config import get_config
 from miniagent.llm import make_llm
-from miniagent.repoutil import REPO, ensure_repo, git, list_repo_files, reset_repo, run_tests
+from miniagent.repoutil import REPO, ensure_repo, git, list_repo_files, repo_path, reset_repo, run_tests
 from miniagent.trace import Trace
 
 ROOT = Path(__file__).resolve().parent
@@ -110,6 +110,13 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/reset":
             reset_repo()
             self._json(snapshot())
+        elif path == "/api/file":
+            rel = (query.get("path", [""])[0] or "").strip()
+            try:
+                content = repo_path(rel).read_text(encoding="utf-8", errors="replace")
+                self._json({"path": rel, "content": content[:80000]})
+            except Exception as e:  # noqa: BLE001
+                self._json({"path": rel, "content": f"[错误] {type(e).__name__}: {e}"})
         elif path == "/api/run":
             task = (query.get("task", [""])[0] or "").strip() or DEMO_TASK
             self._stream(task)
