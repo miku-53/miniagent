@@ -25,7 +25,9 @@ from miniagent.agents import build_tech_lead
 from miniagent.config import get_config
 from miniagent.llm import make_llm
 from miniagent.repoutil import (
+    DEMO_DIR,
     REPO,
+    clear_source,
     current_source,
     ensure_repo,
     git,
@@ -33,6 +35,7 @@ from miniagent.repoutil import (
     repo_path,
     reset_repo,
     run_tests,
+    use_project,
 )
 from miniagent.trace import Trace
 
@@ -43,6 +46,16 @@ DEMO_TASK = (
     "重构 legacy/shop.py，让 tests/ 里的 10 个测试全部通过。"
     "不许修改 tests/ 目录，不许删功能，保持公共接口不变。最后用 git 提交。"
 )
+
+USER_TASK = (
+    "先读一遍项目结构和 tests/ 里的测试，找出代码里明显的问题（安全、边界、重复代码），"
+    "改掉它们并跑测试验证，最后用 git 提交。"
+)
+
+
+def default_task() -> str:
+    """内置 demo 和用户自己的项目，默认任务不一样。"""
+    return DEMO_TASK if current_source() == DEMO_DIR else USER_TASK
 
 # MCP 客户端全局只开一份，避免每次请求都新起一个子进程
 _LOCK = threading.Lock()
@@ -72,6 +85,8 @@ def snapshot() -> dict:
         "files": list_repo_files(),
         "repo": str(REPO),
         "source": str(current_source()),
+        "is_demo": current_source() == DEMO_DIR,
+        "default_task": default_task(),
     }
 
 
@@ -118,8 +133,20 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/state":
             self._json(snapshot())
         elif path == "/api/reset":
+            if query.get("demo", ["0"])[0] == "1":
+                clear_source()
             reset_repo()
             self._json(snapshot())
+        elif path == "/api/use":
+            p = (query.get("path", [""])[0] or "").strip()
+            data = snapshot()
+            if not p:
+                data.update({"ok": False, "message": "[错误] 没有给路径"})
+            else:
+                msg = use_project(p)
+                data = snapshot()
+                data.update({"ok": not msg.startswith("[错误]"), "message": msg})
+            self._json(data)
         elif path == "/api/file":
             rel = (query.get("path", [""])[0] or "").strip()
             try:
@@ -133,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
             STOP.set()
             self._json({"ok": True})
         elif path == "/api/run":
-            task = (query.get("task", [""])[0] or "").strip() or DEMO_TASK
+            task = (query.get("task", [""])[0] or "").strip() or default_task()
             self._stream(task)
         else:
             self.send_error(404)

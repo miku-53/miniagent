@@ -15,6 +15,13 @@
        display:flex;flex-direction:column;overflow:hidden}
   header{display:flex;align-items:center;gap:14px;padding:10px 16px;
          background:var(--panel);border-bottom:1px solid var(--line);flex:0 0 auto}
+  .srcbar{display:flex;align-items:center;gap:10px;padding:5px 16px;
+          background:var(--panel2);border-bottom:1px solid var(--line);
+          font-size:11.5px;color:var(--dim);flex:0 0 auto}
+  .srcbar code{color:var(--text);font-family:Consolas,monospace;font-size:11.5px}
+  .srcbar a{color:var(--blue);cursor:pointer}
+  .srcbar a:hover{text-decoration:underline}
+  .srcbar .sp{flex:1}
   .logo{font-weight:700;font-size:15px;letter-spacing:.5px}
   .logo span{color:var(--blue)}
   .badge{font-size:11px;color:var(--dim);border:1px solid var(--line);
@@ -93,12 +100,19 @@
 <header>
   <div class="logo">mini<span>agent</span></div>
   <div class="badge" id="model">—</div>
-  <input id="task" placeholder="输入需求，回车执行（留空则用默认任务：把 shop.py 重构到测试全过）">
+  <input id="task" placeholder="输入需求，回车执行（留空 = 用默认任务）">
   <button id="run">开始重构</button>
   <button id="stop" class="danger" style="display:none">停止</button>
   <button class="ghost" id="onlykey" title="隐藏「思考」行，只留工具调用和结果">只看关键步骤</button>
   <button class="ghost" id="reset">重置仓库</button>
 </header>
+
+<div class="srcbar">
+  <span>当前项目：</span><code id="srcpath">—</code>
+  <span class="sp"></span>
+  <a id="btnuse" title="把你自己项目的目录复制一份进来，原目录不会被改动">导入我的项目…</a>
+  <a id="btndemo" style="display:none">回到内置 demo</a>
+</div>
 
 <main>
   <section class="pane left">
@@ -128,8 +142,8 @@
           <li><b>Reviewer</b> —— 挑安全漏洞，挑出来必须修掉才能提交</li>
         </ol>
         <p class="dim">跑的时候：右边是它每一步在干什么；左边 Diff 会从空变成红红绿绿的改动；
-           底栏的「测试」从 <b>4 通过 / 6 失败</b> 变成 <b>10 通过 / 0 失败</b> 就说明成功了。</p>
-        <p class="dim">约 2 分钟 · 约 0.3 元 · 想重来点「重置仓库」</p>
+           底栏的「测试」数字会一路变化，<b>失败数变成 0</b> 就说明成功了。</p>
+        <p class="dim">一次几分钟 · 想重来点「重置仓库」 · 想换项目点上方的「导入我的项目…」</p>
       </div>
     </div></div>
   </section>
@@ -206,11 +220,18 @@ function setTests(summary){
   $("tests").className = (m && m[2] === "0") ? "pass" : "fail";
 }
 
+function applyState(s){
+  if(!s) return;
+  if (typeof s.diff === "string") renderDiff(s.diff);
+  if (s.files) renderFiles(s.files, s.source);
+  if (s.tests) setTests(s.tests);
+  if (typeof s.log === "string") $("glog").textContent = s.log;
+  if (s.source) $("srcpath").textContent = s.source;
+  $("btndemo").style.display = s.is_demo ? "none" : "inline";
+}
 async function loadState(){
   try{
-    const s = await (await fetch("/api/state")).json();
-    renderDiff(s.diff); renderFiles(s.files, s.source); setTests(s.tests);
-    $("glog").textContent = s.log;
+    applyState(await (await fetch("/api/state")).json());
   }catch(e){ $("diff").textContent = "加载失败：" + e; }
 }
 
@@ -360,6 +381,36 @@ $("onlykey").onclick = () => {
   document.querySelectorAll(".ev.think").forEach(el => {
     el.style.display = onlyKey ? "none" : "";
   });
+};
+
+/* 导入自己的项目：把目录复制一份进来，原目录不动 */
+$("btnuse").onclick = async () => {
+  if (running) { alert("先等它跑完，或者点「停止」。"); return; }
+  const p = prompt(
+    "输入你项目所在目录的完整路径：\n例如  D:\\code\\myproj\n\n" +
+    "会复制一份进来，你的原目录不会被改动。\n" +
+    "项目里最好有 tests/ 目录（unittest 写法），否则它改完没法自我验证。");
+  if (!p) return;
+  $("status").textContent = "导入中…";
+  try {
+    const r = await (await fetch("/api/use?path=" + encodeURIComponent(p))).json();
+    applyState(r);
+    $("log").innerHTML = `<div class="ev ${r.ok ? "ok" : "bad"}">${esc(r.message)}</div>`;
+    $("status").textContent = r.ok ? "已导入" : "导入失败";
+  } catch(e) {
+    $("status").textContent = "导入失败";
+    $("log").innerHTML = `<div class="ev bad">${esc(String(e))}</div>`;
+  }
+};
+
+$("btndemo").onclick = async () => {
+  if (running) { alert("先等它跑完，或者点「停止」。"); return; }
+  $("status").textContent = "切换中…";
+  try {
+    applyState(await (await fetch("/api/reset?demo=1")).json());
+    $("log").innerHTML = '<div class="ev sys">已切回内置 demo</div>';
+  } catch(e) { /* 忽略 */ }
+  $("status").textContent = "空闲";
 };
 $("reset").onclick = async () => {
   if(running) return;

@@ -105,7 +105,9 @@ def read_file(path: str, max_chars: int = 8000) -> str:
     p = repo_path(path)
     if not p.exists():
         return f"[错误] 文件不存在：{path}"
-    text = p.read_text(encoding="utf-8", errors="replace")
+    # utf-8-sig：Windows 上不少文件带 BOM，直接按 utf-8 读会让第一行前面多一个 \ufeff，
+    # 模型会把它当成代码的一部分，replace_in_file 也匹配不上。
+    text = p.read_text(encoding="utf-8-sig", errors="replace")
     if len(text) > max_chars:
         text = text[:max_chars] + f"\n...[已截断，全文 {len(text)} 字符]"
     return text
@@ -173,7 +175,7 @@ def replace_in_file(path: str, old_text: str, new_text: str) -> str:
     p = repo_path(path)
     if not p.exists():
         return f"[错误] 文件不存在：{path}"
-    src = p.read_text(encoding="utf-8", errors="replace")
+    src = p.read_text(encoding="utf-8-sig", errors="replace")   # 顺便吃掉 BOM
     count = src.count(old_text)
     if count == 0:
         return f"[错误] 在 {path} 里找不到这段文本，请先用 read_file 确认原文：\n{old_text[:200]}"
