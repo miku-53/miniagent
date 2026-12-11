@@ -17,3 +17,6 @@ venv/
 .idea/
 Thumbs.db
 .DS_Store
+
+# 作者自用的答辩/讲解材料（只在本地，不进仓库）
+docs/

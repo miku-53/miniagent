@@ -6,13 +6,13 @@
 **一句话原理**：`while 还没结束: 让模型想 → 它要工具就跑工具 → 把结果喂回去`。
 测试跑不过就再改一轮，改到 10/10 为止。
 
-**规模**：约 1800 行 Python（非空行）+ 260 行前端，**零第三方依赖**（连 `openai` 库都不用，模型调用是手写的 HTTP 请求）。
+**规模**：约 2550 行 Python（非空行）+ 840 行前端，**零第三方依赖**（连 `openai` 库都不用，模型调用是手写的 HTTP 请求）。
 
 **实测效果**：一次真实运行把 `legacy/shop.py` 从 **4 个测试通过 / 6 个失败** 改到 **10/10 全过**，
 中途 Reviewer 还挑出 2 个连原作者都没意识到的安全漏洞（`NaN` 绕过负数校验、`Decimal` 精度泄漏），
-Refactorer 修完才提交。全程 49 步、68 次工具调用、0 次失败，花费约 0.3 元。
+Refactorer 修完才提交。每次运行的步数、工具调用、token 和花费，都能在网页版「历史」里查到。
 
-![网页版界面](docs/ui-preview.png)
+![网页版界面](assets/ui-preview.png)
 
 *左边是实时 diff，右边是四个 Agent 的对话流，底部是测试通过率和 token 成本。*
 
@@ -47,7 +47,7 @@ Windows 上也可以直接双击 `run.bat`。支持任意 Python 3.9+（已在 3
 | 2④ Super Agent | Tech Lead + Refactorer + Reviewer + Tester | `agents.py` |
 | 3. 独立的不同的功能 | ①trace 轨迹与成本统计 ②9 题自动评测 ③网页版可视化 | `trace.py`、`eval.py`、`webui.py` |
 | 要求：源码 + 工作过程 | 每次运行生成 JSONL 轨迹；每次改代码进 git | `runs/`、`workspace/repo` |
-| 要求：对源码很了解 | 25 道答辩必答题 | `docs/答辩必答.md` |
+| 要求：对源码很了解 | 全仓库中文注释；核心逻辑在本文第三节和第六节讲透 | 全部 |
 
 ---
 
@@ -104,28 +104,23 @@ agent/
 ├─ run.py                     命令行入口
 ├─ webui.py                   网页版后端（标准库 http.server + SSE）
 ├─ web/index.html             网页版前端（单文件，无构建）
+├─ assets/ui-preview.png      README 里那张界面截图
 ├─ miniagent/
 │  ├─ loop.py                 ★ Agent 主循环、上下文裁剪、防死循环
-│  ├─ tools.py                工具注册表 + 8 个内置工具
+│  ├─ tools.py                工具注册表 + 10 个内置工具
 │  ├─ agents.py               四个 Agent 的提示词与编排
 │  ├─ mcp_client.py           MCP 客户端（JSON-RPC over stdio）
 │  ├─ mcp_git.py              Git MCP Server
 │  ├─ repoutil.py             工作仓库：复制、git、跑测试
-│  ├─ trace.py                轨迹记录与统计
+│  ├─ trace.py                轨迹记录、成本统计
 │  ├─ eval.py                 自动评测
 │  ├─ llm.py                  模型调用（手写 HTTP）+ 离线 Mock
-│  └─ skills/                 3 份操作手册
-├─ demo/
+│  └─ skills/                 3 份技能手册
+├─ demo/                      内置演示题
 │  ├─ legacy/shop.py          故意写烂的遗留代码（6 处问题）
 │  └─ tests/test_shop.py      10 个测试，其中 6 个失败
+├─ samples/                   仿真"用户自己的项目"（多目录、无测试）
 ├─ eval/cases.json            9 道评测题
-├─ docs/
-│  ├─ 代码导读.md             讲解时按什么顺序打开哪个文件
-│  ├─ 答辩必答.md             36 道答辩题
-│  ├─ 汇报方案.md             8 分钟怎么讲（含 90 秒讲代码）
-│  ├─ 演示脚本.md             逐句台词 + 应急方案
-│  ├─ 对比与不足.md           和 SWE-agent/OpenHands 的差距
-│  └─ 三天计划.md             复习排期
 ├─ workspace/repo/            Agent 真正动手改的那份仓库（每次 demo 重置）
 └─ runs/                      轨迹与评测报告
 ```
@@ -162,7 +157,7 @@ LangChain 的 `AgentExecutor`、AutoGen 的 `ConversableAgent`、LangGraph 的 s
 
 > **要诚实说的反面**：如果是上线生产——需要持久化、可观测、多模型路由、人工审批——
 > 那 LangGraph 这类平台是有价值的，不该重复造轮子。
-> 我不是反对框架，是这个作业的场景下，自己写 1800 行的收益（讲得清 + 零依赖 + 完全可控）
+> 我不是反对框架，是这个作业的场景下，自己写 2500 行的收益（讲得清 + 零依赖 + 完全可控）
 > 明显高于成本。
 
 ### 2. 为什么连 `openai` 库都不用？
