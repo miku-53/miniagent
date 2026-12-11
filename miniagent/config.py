@@ -54,7 +54,7 @@ class Config:
         self.temperature = float(os.getenv("AGENT_TEMPERATURE", "0.2"))
 
         # --- Agent 行为 ---
-        self.max_steps = int(os.getenv("AGENT_MAX_STEPS", "12"))
+        self.max_steps = int(os.getenv("AGENT_MAX_STEPS", "16"))
         self.token_budget = int(os.getenv("AGENT_TOKEN_BUDGET", "48000"))
 
         # --- 计费（元 / 百万 token），只用于估算展示 ---

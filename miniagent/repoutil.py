@@ -214,47 +214,84 @@ def list_repo_files() -> list[str]:
     return files
 
 
+TEST_DIRS = ("tests", "tests_auto")
+
+
+def _discover(start: str, extra: list[str], timeout: int) -> tuple[str, int, list[str]]:
+    proc = subprocess.run(
+        [sys.executable, "-m", "unittest", "discover", "-s", start, "-v", *extra],
+        cwd=str(REPO),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        env=child_env(),
+    )
+    out = (proc.stdout or "") + (proc.stderr or "")
+    m = re.search(r"Ran (\d+) tests?", out)
+    total = int(m.group(1)) if m else 0
+    failed = re.findall(r"^(?:FAIL|ERROR): (\S+)", out, flags=re.MULTILINE)
+    return out, total, failed
+
+
 def run_tests(timeout: int = 60, detail: bool = True) -> str:
-    """在仓库里跑一遍单元测试，返回一份人能读懂的报告。
+    """跑仓库里的单元测试：tests/（甲方给的）和 tests_auto/（Agent 自己写的）都会跑。
 
     detail=False 时只返回摘要（演示时打印基线用，不然满屏 traceback）。
     """
-    def _discover(extra: list[str]) -> tuple[str, int]:
-        proc = subprocess.run(
-            [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v", *extra],
-            cwd=str(REPO),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            env=child_env(),
-        )
-        out = (proc.stdout or "") + (proc.stderr or "")
-        m = re.search(r"Ran (\d+) tests?", out)
-        return out, int(m.group(1)) if m else 0
+    dirs = [d for d in TEST_DIRS if (REPO / d).is_dir()]
+    if not dirs:
+        return ("没找到测试目录（tests/ 或 tests_auto/）。"
+                "可以让 Tester 先在 tests_auto/ 下写一批测试，再来验证。")
 
-    # -t . 要求 tests/ 是个包（有 __init__.py）。用户自己的项目经常没有，
-    # 那就退回不带 -t 的写法，unittest 会把 tests/ 自己当顶层目录。
-    out, total = _discover(["-t", "."])
-    if total == 0:
-        out2, total2 = _discover([])
-        if total2 > 0:
-            out, total = out2, total2
+    total = 0
+    failed: list[str] = []
+    chunks: list[str] = []
 
-    failed_names = re.findall(r"^(?:FAIL|ERROR): (\S+)", out, flags=re.MULTILINE)
-    bad = len(failed_names)
-    passed = max(0, total - bad)
+    for d in dirs:
+        # -t . 要求目录是个包（有 __init__.py）。用户自己的项目经常没有，
+        # 那就退回不带 -t 的写法，unittest 会把该目录自己当顶层。
+        out, n, bad = _discover(d, ["-t", "."], timeout)
+        if n == 0:
+            out2, n2, bad2 = _discover(d, [], timeout)
+            if n2 > 0:
+                out, n, bad = out2, n2, bad2
+        total += n
+        failed += bad
+        chunks.append(out)
 
     if total == 0:
-        return ("没找到测试。检查一下 tests/ 目录下有没有 test_*.py，"
-                "或者这个项目不是用 unittest 写的。")
+        return f"在 {'、'.join(dirs)} 里没发现测试（需要 test_*.py 文件）。"
 
-    head = f"测试结果：{passed} 通过 / {bad} 失败（共 {total}）"
-    if bad:
-        head += "\n失败用例：" + ", ".join(failed_names)
+    passed = max(0, total - len(failed))
+    head = f"测试结果：{passed} 通过 / {len(failed)} 失败（共 {total}）"
+    if failed:
+        head += "\n失败用例：" + ", ".join(failed)
         if detail:
-            head += "\n" + "-" * 50 + "\n" + out[-2500:]
+            head += "\n" + "-" * 50 + "\n" + "\n".join(chunks)[-2500:]
     else:
         head += "\n全部通过。"
     return head
+
+
+def run_checks(timeout: int = 60) -> str:
+    """没有测试时的兜底验证：至少确认代码还能编译。
+
+    比"什么都没验证"强，但比真测试弱很多——只抓语法错误，抓不到逻辑错误。
+    使用顺序永远是：先跑测试，没测试才跑到这里。
+    """
+    proc = subprocess.run(
+        [sys.executable, "-m", "compileall", "-q", "."],
+        cwd=str(REPO),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        env=child_env(),
+    )
+    out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+    if proc.returncode == 0:
+        return "语法检查：通过（所有 .py 都能编译）。提醒：这只说明没有语法错误，不说明逻辑对。"
+    return "语法检查：失败\n" + out[-2000:]

@@ -69,6 +69,14 @@ class Agent:
                 return self._stopped()
             self._trim()
 
+            # 快没步数了：提前提醒它收尾，别等到硬上限被斩断（那样什么都交代不了）
+            if self.max_steps - step + 1 == 2:
+                self.messages.append({
+                    "role": "user",
+                    "content": "注意：你只剩 2 步了。请立刻收尾——不要再委派新任务，"
+                               "把已有结论汇总成最终回答。",
+                })
+
             # ① 问模型：这一步要干什么
             t0 = time.time()
             try:
@@ -105,7 +113,11 @@ class Agent:
             self._guard_repeat()
 
         # 跑满步数还没结束：明确告诉调用方"没做完"，而不是假装成功
-        text = f"[未完成] 已经用满 {self.max_steps} 步，任务可能还没结束。可以调大 AGENT_MAX_STEPS 再试。"
+        text = (
+            f"[未完成] 已经用满 {self.max_steps} 步，还没走到收尾这一步。\n"
+            f"已经做的改动不会丢，用 git diff 能看，用 python run.py trace 能看到完整过程。\n"
+            f"想再来一次可以调大 AGENT_MAX_STEPS（.env 里改）。"
+        )
         self._emit("final", {"agent": self.name, "text": text})
         if self.trace:
             self.trace.final(self.name, text)

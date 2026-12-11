@@ -416,10 +416,9 @@ def cmd_use(args) -> int:
     src = current_source()
     if not (src / "tests").is_dir():
         print()
-        print("[提示] 这个目录里没有 tests/ 子目录：")
-        print("       1) Agent 改完代码没法自动验证（run_tests 会返回 0 个测试）")
-        print("       2) tests/ 是防止它「改测试作弊」的那层护栏，没有就少一道保护")
-        print("       建议先补一个 tests/ 目录，再让它动手")
+        print("[提示] 这个目录里没有 tests/ 目录。没关系：")
+        print("       Tech Lead 会让 Tester 先在 tests_auto/ 下写一批测试当验收标准，")
+        print("       再让 Refactorer 动手改。你给了明确需求就写失败测试，只说'优化'就锁现有行为。")
 
     print()
     print(run_tests(detail=False))

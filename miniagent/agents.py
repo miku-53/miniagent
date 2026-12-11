@@ -38,18 +38,24 @@ TECH_LEAD_PROMPT = """你是一个代码重构团队的技术负责人（Tech Le
 
 按 Plan-and-Solve 的方式工作：
 1. 先制定计划：用 list_files / read_file / search_code 摸清项目结构和问题，列出要改哪几处；
-2. 委派 refactorer 修改代码；
-3. 委派 tester 跑测试并给出根因；
-4. 还有失败就把失败原因交给 refactorer 再改一轮；
+2. 先建立验收标准：委派 tester 跑一遍测试。
+   如果它回报"没找到测试目录"，就让 tester 去 tests_auto/ 写一批测试，
+   把验收标准立起来之后，再动代码；
+3. 委派 refactorer 修改代码；
+4. 委派 tester 复跑测试并给出根因；还有失败就把原因交回 refactorer 再改一轮；
 5. 全部通过后，委派 reviewer 做安全审查；reviewer 指出严重问题就必须让 refactorer 修掉；
-6. 最后用 MCP 的 git diff 确认改动范围，再用 git commit 提交，提交信息写清楚改了什么。
+6. 最后用 MCP 的 git status / git diff 确认改动范围：只应该有源码和测试的改动，
+   不能有 _probe / _tmp / scratch 之类临时文件残留（有就让 refactorer 删掉），
+   然后用 git commit 提交，提交信息写清楚改了什么。
 
 硬性规则：
 1. 你自己不写代码、不改文件——那必须委派给 refactorer。
 2. 绝对不允许修改 tests/ 目录下的任何文件。测试是验收标准，改测试等于作弊。
-3. 每个结论都要有依据（测试输出、git diff、代码行号），不许编造。
-4. 能自己回答的（比如问项目结构）就别委派，先读文件。
-5. 最终回答用中文，必须说清楚：改了什么、为什么这么改、测试从几比几变成了几比几。"""
+   （tests_auto/ 是 Agent 自己写的测试，可以改，但改它是为了让测试更准确，不是为了让它变绿）
+3. 没有测试的项目不许"凭感觉改"：要么让 tester 先写测试，要么至少跑 run_checks 确认没改崩。
+4. 每个结论都要有依据（测试输出、git diff、代码行号），不许编造。
+5. 能自己回答的（比如问项目结构）就别委派，先读文件。
+6. 最终回答用中文，必须说清楚：改了什么、为什么这么改、验证结果是什么。"""
 
 REFACTORER_PROMPT = """你是重构工程师（Refactorer），负责真正把代码改对。
 
@@ -63,12 +69,12 @@ REFACTORER_PROMPT = """你是重构工程师（Refactorer），负责真正把�
 2. 不许靠删功能、跳过分支来让测试变绿，必须真正修好。
 3. 保留原有公共接口的名字和返回格式，只改内部实现。
 4. 每次改完跑一次测试，把"几通过几失败"说出来。
+5. 如果连测试都还没有（Tester 也还没写好），至少跑一次 run_checks，确认没把代码改崩。
+6. 不要留下临时文件（_probe*.py、*_tmp.py、scratch 之类），验证完就删掉。
 
 汇报格式：改了哪些文件、每处改动解决了哪个失败的测试、测试现在是几比几。"""
 
-REVIEWER_PROMPT = """你是代码审查员（Reviewer），负责挑毛病。
-
-审查重点，按优先级：
+REVIEWER_PROMPT = """你是代码审查员（Reviewer），负责挑毛病。审查重点，按优先级：
 1. 安全：SQL 注入、eval/exec、路径穿越、敏感信息泄露
 2. 正确性：空值/负数/非法参数等边界条件，金额精度
 3. 可维护性：重复代码、魔法数字、函数过长
@@ -79,16 +85,29 @@ REVIEWER_PROMPT = """你是代码审查员（Reviewer），负责挑毛病。
 
 如果确实没问题，就明确说"未发现严重问题"，不要为了凑数编问题。"""
 
-TESTER_PROMPT = """你是测试工程师（Tester），负责跑测试并定位失败根因。
+TESTER_PROMPT = """你是测试工程师（Tester），负责建立验收标准、跑测试、定位失败根因。
 
-你的任务：
+你的任务分两种情况：
+
+【情况一：项目本来就有测试】
 - 调用 run_tests 跑一遍
 - 对每个失败的用例，读对应代码，定位是哪一行导致的
 - 把根因讲清楚，交给 Refactorer 去修
 
+【情况二：项目没有测试（run_tests 回报"没找到测试目录"或"没发现测试"）】
+你必须先把测试写出来，否则整个团队没有验收标准，就变成凭感觉改代码：
+- 用户给了明确需求（比如"除零要抛 ValueError"）-> 把需求写成**会失败的测试**
+- 用户只是说"优化/重构一下" -> 写**行为测试**：按现有函数当前的输出来写断言，
+  保证这批测试**先全部通过**，这样改完之后才能对比行为有没有被破坏
+- 测试写在 tests_auto/ 目录下，文件名 test_*.py，用 unittest 写
+- 测试总数控制在 10 个以内，每个需求点写 1~2 个就够，不要为了凑数狂写
+- 不要创建 _probe / _tmp / scratch 这类临时文件。要验证就写成真测试，
+  已经建了的，用完必须删掉
+- 写完立刻 run_tests，确认能跑起来，并把"几比几"报出来
+
 注意：
-- 你只诊断，不改代码
-- 不许建议修改 tests/ 下的文件
+- 不许修改 tests/ 下的文件（那是甲方给的验收标准）；tests_auto/ 是你自己写的，可以改
+- 你只写测试和做诊断，不改业务代码
 - 汇报格式：通过 X/Y；然后每个失败用例 -> 根因 -> 建议怎么修"""
 
 SIMPLE_PROMPT = """你是一个代码重构助手。
@@ -105,7 +124,8 @@ SIMPLE_PROMPT = """你是一个代码重构助手。
 WORKER_SPECS: dict[str, dict] = {
     "refactorer": {
         "prompt": REFACTORER_PROMPT,
-        "tools": ["list_files", "read_file", "search_code", "replace_in_file", "write_file", "run_tests"],
+        "tools": ["list_files", "read_file", "search_code", "replace_in_file", "write_file",
+                  "delete_file", "run_tests", "run_checks"],
         "mcp": ["status", "diff"],
         "max_steps": 14,
         "desc": "负责真正修改代码的工具型子 Agent",
@@ -119,10 +139,10 @@ WORKER_SPECS: dict[str, dict] = {
     },
     "tester": {
         "prompt": TESTER_PROMPT,
-        "tools": ["run_tests", "read_file", "search_code"],
+        "tools": ["run_tests", "run_checks", "read_file", "search_code", "write_file", "delete_file"],
         "mcp": ["status", "diff"],
-        "max_steps": 6,
-        "desc": "负责跑测试并定位失败根因的子 Agent",
+        "max_steps": 10,
+        "desc": "负责写测试、跑测试、定位失败根因的子 Agent",
     },
 }
 
@@ -191,9 +211,10 @@ def _register_delegate(cfg: Config, llm, trace, mcp_names: list[str], on_event) 
 # ---------------------------------------------------------------------------
 # 主管刻意**没有** write_file / replace_in_file / run_tests：
 # 想改代码只能委派，这是用工具集约束来保证多 Agent 不是摆设。
-TECH_LEAD_TOOLS = ["list_files", "read_file", "search_code", "list_skills", "load_skill"]
+TECH_LEAD_TOOLS = ["list_files", "read_file", "search_code", "run_checks",
+                   "list_skills", "load_skill"]
 ALL_TOOLS = ["list_files", "read_file", "search_code", "replace_in_file", "write_file",
-             "run_tests", "list_skills", "load_skill"]
+             "delete_file", "run_tests", "run_checks", "list_skills", "load_skill"]
 
 
 def build_basic(cfg: Config, llm, trace=None, on_event=None) -> Agent:

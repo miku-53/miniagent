@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .config import SKILLS_DIR
-from .repoutil import REPO, list_repo_files, repo_path, run_tests as _run_tests
+from .repoutil import REPO, list_repo_files, repo_path, run_checks as _run_checks, run_tests as _run_tests
 
 _JSON_TYPE = {str: "string", int: "integer", float: "number", bool: "boolean"}
 
@@ -185,6 +185,22 @@ def replace_in_file(path: str, old_text: str, new_text: str) -> str:
     return f"已修改 {path}（替换 1 处，{len(old_text)} -> {len(new_text)} 字符）"
 
 
+@tool(
+    "删除仓库里的一个文件。用于清理临时文件、删掉被取代的旧文件。"
+    "永远不能删 tests/ 目录下的文件。删之前想清楚：删错了要靠 git 恢复。"
+)
+def delete_file(path: str) -> str:
+    if _is_protected(path):
+        return f"[错误] {path} 在 tests/ 目录下，禁止删除。请改 legacy/ 下的实现代码。"
+    p = repo_path(path)
+    if not p.exists():
+        return f"[错误] 文件不存在：{path}"
+    if p.is_dir():
+        return f"[错误] {path} 是目录，这个工具只能删单个文件。"
+    p.unlink()
+    return f"已删除 {path}"
+
+
 # ---------------------------------------------------------------------------
 # 跑测试
 # ---------------------------------------------------------------------------
@@ -196,6 +212,19 @@ def run_tests() -> str:
         return "[错误] 测试执行超时（60 秒）"
     except Exception as e:  # noqa: BLE001
         return f"[错误] 测试跑不起来：{type(e).__name__}: {e}"
+
+
+@tool(
+    "兜底检查：确认仓库里所有 .py 还能编译（抓语法错误）。"
+    "只在没有测试可跑、或者想快速确认没写崩的时候用。它不能验证逻辑对不对。"
+)
+def run_checks() -> str:
+    try:
+        return _run_checks()
+    except subprocess.TimeoutExpired:
+        return "[错误] 检查超时（60 秒）"
+    except Exception as e:  # noqa: BLE001
+        return f"[错误] 检查跑不起来：{type(e).__name__}: {e}"
 
 
 # ---------------------------------------------------------------------------

@@ -41,7 +41,7 @@ Windows 上也可以直接双击 `run.bat`。支持任意 Python 3.9+（已在 3
 |---|---|---|
 | 1. 构建一个自己的 Agent（有源码） | 全部核心逻辑自己写，没有任何框架 | `miniagent/` |
 | 2① 工作流 loop（Plan-and-Solve） | Tech Lead 先出计划，再循环执行、验、回退 | `loop.py` 的 `run()`；`agents.py` 的提示词 |
-| 2 tool use | 函数签名自动转 JSON Schema，8 个工具 | `tools.py` |
+| 2 tool use | 函数签名自动转 JSON Schema，10 个内置工具 | `tools.py` |
 | 2 MCP | **手写的 Git MCP Server**（status/diff/log/commit） | `mcp_client.py`、`mcp_git.py` |
 | 2 skills | 3 份操作手册：重构流程 / 安全清单 / 失败定位 | `skills/`、`load_skill` |
 | 2④ Super Agent | Tech Lead + Refactorer + Reviewer + Tester | `agents.py` |
