@@ -135,6 +135,14 @@ def handle(req: dict) -> dict | None:
 
 
 def main() -> None:
+    # 协议要求 UTF-8。即使父进程没帮我们设好环境变量，这里也要自己顶住，
+    # 否则中文工具描述会被按 GBK 写出去，父进程解码就崩。
+    for stream in (sys.stdin, sys.stdout):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
+
     if not REPO.exists():
         sys.stderr.write(f"仓库不存在：{REPO}\n")
         return

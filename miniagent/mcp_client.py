@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 from .config import ROOT
+from .repoutil import child_env
 from .tools import Tool, register_tool
 
 
@@ -52,8 +53,12 @@ class MCPClient:
             stderr=subprocess.DEVNULL,   # server 的日志不能混进协议流
             text=True,
             encoding="utf-8",
+            # errors="replace" 是兜底：万一编码还是对不上，宁可出几个乱码字符，
+            # 也不能让读线程抛异常死掉（那会导致 MCP 整层静默失效）
+            errors="replace",
             bufsize=1,
             cwd=self.cwd,
+            env=child_env(),             # 强制子进程用 UTF-8 说话，见 repoutil.child_env
         )
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()
@@ -61,11 +66,15 @@ class MCPClient:
 
     def _read_loop(self) -> None:
         assert self.proc and self.proc.stdout
-        for line in self.proc.stdout:
-            line = line.strip()
-            if line:
-                self._q.put(line)
-        self._q.put(None)  # 进程结束标记
+        try:
+            for line in self.proc.stdout:
+                line = line.strip()
+                if line:
+                    self._q.put(line)
+        except Exception as e:  # noqa: BLE001 读线程不能悄无声息地死掉
+            self._q.put(json.dumps({"__error__": f"读取 MCP 输出失败：{type(e).__name__}: {e}"}))
+        finally:
+            self._q.put(None)  # 进程结束标记
 
     def close(self) -> None:
         if self.proc and self.proc.poll() is None:
@@ -109,6 +118,8 @@ class MCPClient:
                 msg = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if isinstance(msg, dict) and "__error__" in msg:
+                raise MCPError(msg["__error__"])
             if msg.get("id") != rid:
                 continue                    # 别人的响应 / 通知，跳过
             if "error" in msg:

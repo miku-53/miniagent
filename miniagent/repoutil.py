@@ -26,6 +26,22 @@ REPO = WORKSPACE / "repo"
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache"}
 
 
+def child_env() -> dict:
+    """给所有子进程统一的 UTF-8 环境变量。
+
+    踩过的坑：子进程的 stdout 是管道时，Python 默认用系统区域编码（中文 Windows 上是 GBK），
+    父进程按 UTF-8 解码就会 UnicodeDecodeError。这个 bug 只在没有设置
+    PYTHONIOENCODING 的机器上才出现（也就是"双击运行"的默认情况）。
+
+    PYTHONIOENCODING 管的是 stdio 的编码，PYTHONUTF8 让整个解释器进入 UTF-8 模式
+    （影响 open() 的默认编码），两个都设上最稳。
+    """
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+    return env
+
+
 def repo_path(rel: str) -> Path:
     """把相对路径解析成仓库内的绝对路径，越界直接拒绝。"""
     p = (REPO / rel).resolve()
@@ -54,8 +70,20 @@ def git(*args: str, timeout: int = 20) -> tuple[int, str]:
         encoding="utf-8",
         errors="replace",
         timeout=timeout,
+        env=child_env(),
     )
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+
+
+def _ensure_git_identity() -> None:
+    """有的电脑没配 git 的 user.name / user.email，commit 会直接失败。
+
+    这里只在真的没配的时候补一个仓库内的本地身份，不会动用户的全局配置。
+    """
+    code, out = git("config", "user.email")
+    if not out.strip():
+        git("config", "user.email", "agent@localhost")
+        git("config", "user.name", "miniagent")
 
 
 def reset_repo() -> str:
@@ -68,6 +96,7 @@ def reset_repo() -> str:
     (REPO / ".gitignore").write_text("__pycache__/\n*.pyc\n", encoding="utf-8")
 
     git("init", "-q", "-b", "main")
+    _ensure_git_identity()
     git("add", "-A")
     code, out = git("commit", "-q", "-m", "初始提交：遗留代码 + 10 个测试（6 个失败）")
     if code != 0:
@@ -107,6 +136,7 @@ def run_tests(timeout: int = 60, detail: bool = True) -> str:
         encoding="utf-8",
         errors="replace",
         timeout=timeout,
+        env=child_env(),
     )
     out = (proc.stdout or "") + (proc.stderr or "")
 
