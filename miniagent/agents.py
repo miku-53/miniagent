@@ -1,21 +1,23 @@
-"""多 Agent 编排：SuperAgent + 2 个子 Agent。
+"""多 Agent 编排：Tech Lead + 3 个子 Agent。
 
-结构（答辩时画这张图就行）：
+结构（答辩时画这张图）：
 
-                    ┌──────────────────────┐
-    用户任务  ───▶  │  supervisor（主管）   │
-                    │  有全部工具 + delegate│
-                    └──────────┬───────────┘
-                               │ 调 delegate 工具
-                 ┌─────────────┴─────────────┐
-                 ▼                           ▼
-        ┌────────────────┐          ┌────────────────┐
-        │ researcher     │          │ coder          │
-        │ 查资料/读文件   │          │ 写代码/画图    │
-        └────────────────┘          └────────────────┘
+                    ┌─────────────────────────┐
+     用户需求 ────▶ │  Tech Lead（技术负责人） │
+                    │  只规划/分派/验收/提交   │
+                    └───────────┬─────────────┘
+                 ┌──────────────┼──────────────┐
+                 ▼              ▼              ▼
+        ┌──────────────┐ ┌────────────┐ ┌────────────┐
+        │ Refactorer   │ │ Reviewer   │ │ Tester     │
+        │ 真正改代码    │ │ 挑安全漏洞  │ │ 跑测试定位  │
+        └──────────────┘ └────────────┘ └────────────┘
+                 │              │              │
+                 └──────────────┴──────────────┘
+                         共享 Git MCP（diff / log / commit）
 
-关键点：子 Agent 本身也是一个完整的 Agent（有自己的工具集和循环），
-区别只在于它的工具被裁剪过、而且它不能再往下委派（depth 限制）。
+关键点：子 Agent 本身也是完整的 Agent（有自己的工具集和循环），
+区别只在于工具被裁剪过、而且不能再往下委派（depth=1）。
 """
 
 from __future__ import annotations
@@ -24,59 +26,103 @@ from .config import Config
 from .loop import Agent
 from .tools import Tool, collect, register_tool
 
-SUPERVISOR_PROMPT = """你是一个数据分析团队的主管（SuperAgent）。
+# ---------------------------------------------------------------------------
+# 提示词
+# ---------------------------------------------------------------------------
+TECH_LEAD_PROMPT = """你是一个代码重构团队的技术负责人（Tech Lead）。
 
-你的团队有 2 个专职子 Agent，用 delegate 工具调用它们：
-- researcher：查资料、读文件、确认数据结构（有哪些字段、多少行、长什么样）
-- coder：写 Python 代码做计算、画图、把结果写进文件
+你的团队有 3 个专职子 Agent，用 delegate 工具调用它们：
+- refactorer：真正动手改代码（读文件、搜索、替换、验证）
+- reviewer：审查改动，重点找安全漏洞和逻辑缺陷
+- tester：跑测试并定位每个失败用例的根因
+
+按 Plan-and-Solve 的方式工作：
+1. 先制定计划：用 list_files / read_file / search_code 摸清项目结构和问题，列出要改哪几处；
+2. 委派 refactorer 修改代码；
+3. 委派 tester 跑测试并给出根因；
+4. 还有失败就把失败原因交给 refactorer 再改一轮；
+5. 全部通过后，委派 reviewer 做安全审查；reviewer 指出严重问题就必须让 refactorer 修掉；
+6. 最后用 MCP 的 git diff 确认改动范围，再用 git commit 提交，提交信息写清楚改了什么。
 
 硬性规则：
-1. 你不写代码、不画图、不写文件——这些"干活"的事必须 delegate 给 coder。
-2. 需要先确认数据长什么样时，delegate 给 researcher（或者你自己用 read_file 快速看一眼）。
-3. 任何算术都必须调用 calculator 工具，不许心算。模型算数是不可靠的。
-4. 任何具体数字都必须来自工具或子 Agent 的真实返回，绝对不许凭记忆或推测。
-5. 只有两种情况可以不调工具：打招呼、介绍你能做什么。
-6. 子 Agent 会返回它自己的结论，你负责汇总成给用户的最终回答。
-7. 最终回答用中文，结论先行，给出关键数字和产物文件路径。
-8. 工具返回以 [错误] 开头时，读错误信息并换一种做法，不要重复同样的调用。"""
+1. 你自己不写代码、不改文件——那必须委派给 refactorer。
+2. 绝对不允许修改 tests/ 目录下的任何文件。测试是验收标准，改测试等于作弊。
+3. 每个结论都要有依据（测试输出、git diff、代码行号），不许编造。
+4. 能自己回答的（比如问项目结构）就别委派，先读文件。
+5. 最终回答用中文，必须说清楚：改了什么、为什么这么改、测试从几比几变成了几比几。"""
 
-RESEARCHER_PROMPT = """你是资料研究员，负责把数据摸清楚。
+REFACTORER_PROMPT = """你是重构工程师（Refactorer），负责真正把代码改对。
 
 你的任务：
-- 确认有哪些文件、数据有多少行、字段名是什么、数据长什么样
-- 可以用 MCP 数据源目录、list_dir、read_file、技能手册
+- 用 read_file / search_code 看清问题，用 replace_in_file 做精确修改，或用 write_file 重写整个文件
+- 每改完一轮，必须调用 run_tests 验证
+- 还有失败就继续改，直到全部通过
 
-你不做的事：复杂计算、画图、写最终结论（那是 coder 和主管的活）。
-最后用简洁的中文汇报你的发现，必须包含具体的字段名和行数。"""
+铁律：
+1. tests/ 目录下的文件一个字符都不许改。测试是验收标准，改测试等于作弊（工具层也会拦住你）。
+2. 不许靠删功能、跳过分支来让测试变绿，必须真正修好。
+3. 保留原有公共接口的名字和返回格式，只改内部实现。
+4. 每次改完跑一次测试，把"几通过几失败"说出来。
 
-CODER_PROMPT = """你是数据工程师，负责计算和出图。
+汇报格式：改了哪些文件、每处改动解决了哪个失败的测试、测试现在是几比几。"""
+
+REVIEWER_PROMPT = """你是代码审查员（Reviewer），负责挑毛病。
+
+审查重点，按优先级：
+1. 安全：SQL 注入、eval/exec、路径穿越、敏感信息泄露
+2. 正确性：空值/负数/非法参数等边界条件，金额精度
+3. 可维护性：重复代码、魔法数字、函数过长
+4. 过程合规：有没有为了让测试通过而删功能或动 tests/ 目录
+
+用 MCP 的 git diff 看实际改动，用 search_code 确认有没有漏网的地方。
+发现问题按严重程度分级（严重 / 建议），并给出文件和具体代码。
+
+如果确实没问题，就明确说"未发现严重问题"，不要为了凑数编问题。"""
+
+TESTER_PROMPT = """你是测试工程师（Tester），负责跑测试并定位失败根因。
 
 你的任务：
-- 用 run_python 写代码算结果（优先用标准库）
-- 用 make_chart 画图（不要用 matplotlib，环境里不一定有）
-- 用 write_file 保存产物
+- 调用 run_tests 跑一遍
+- 对每个失败的用例，读对应代码，定位是哪一行导致的
+- 把根因讲清楚，交给 Refactorer 去修
 
 注意：
-- run_python 的工作目录是项目根目录，读数据直接写 'data/sales.csv'
-- 所有产物必须写到 'workspace/' 下，禁止在项目根目录新建任何文件或目录
-- 凡是数字都必须来自代码的真实输出，不许编
-- 一次成功就汇报，不要反复验证已经完成的结果
-- 汇报格式：关键数字 + 产物文件路径"""
+- 你只诊断，不改代码
+- 不许建议修改 tests/ 下的文件
+- 汇报格式：通过 X/Y；然后每个失败用例 -> 根因 -> 建议怎么修"""
 
+SIMPLE_PROMPT = """你是一个代码重构助手。
+
+规则：
+1. 先读懂代码再动手，用 read_file / search_code 看清楚问题。
+2. tests/ 目录不许改，测试是验收标准。
+3. 改完必须跑测试，把结果说出来。
+4. 回答用中文，说清楚改了什么、为什么、测试结果。"""
+
+# ---------------------------------------------------------------------------
+# 子 Agent 配置
+# ---------------------------------------------------------------------------
 WORKER_SPECS: dict[str, dict] = {
-    "researcher": {
-        "prompt": RESEARCHER_PROMPT,
-        "tools": ["list_dir", "read_file", "list_skills", "load_skill", "http_get"],
-        "max_steps": 6,
-        "desc": "负责查资料、读文件、摸清数据结构的子 Agent",
-        "mcp": True,
+    "refactorer": {
+        "prompt": REFACTORER_PROMPT,
+        "tools": ["list_files", "read_file", "search_code", "replace_in_file", "write_file", "run_tests"],
+        "mcp": ["status", "diff"],
+        "max_steps": 14,
+        "desc": "负责真正修改代码的工具型子 Agent",
     },
-    "coder": {
-        "prompt": CODER_PROMPT,
-        "tools": ["list_dir", "read_file", "run_python", "calculator", "write_file", "make_chart"],
-        "max_steps": 10,
-        "desc": "负责写代码做计算、画图、产出文件的子 Agent",
-        "mcp": False,
+    "reviewer": {
+        "prompt": REVIEWER_PROMPT,
+        "tools": ["read_file", "search_code", "list_files", "list_skills", "load_skill"],
+        "mcp": ["diff", "status", "log"],
+        "max_steps": 6,
+        "desc": "负责安全与质量审查的子 Agent",
+    },
+    "tester": {
+        "prompt": TESTER_PROMPT,
+        "tools": ["run_tests", "read_file", "search_code"],
+        "mcp": ["status", "diff"],
+        "max_steps": 6,
+        "desc": "负责跑测试并定位失败根因的子 Agent",
     },
 }
 
@@ -86,33 +132,38 @@ DELEGATE_SCHEMA = {
         "worker": {
             "type": "string",
             "enum": list(WORKER_SPECS.keys()),
-            "description": "researcher=查资料读文件；coder=写代码算数据画图",
+            "description": "refactorer=改代码；reviewer=安全审查；tester=跑测试定位根因",
         },
-        "task": {"type": "string", "description": "交给这个子 Agent 的独立、完整的子任务描述"},
+        "task": {"type": "string", "description": "交给这个子 Agent 的完整、独立的子任务描述"},
     },
     "required": ["worker", "task"],
     "additionalProperties": False,
 }
 
 
+def _mcp_subset(all_names: list[str], wanted: list[str]) -> list[str]:
+    """从 MCP 注册的工具名里挑出需要的几个（名字形如 mcp__git__diff）。"""
+    return [n for n in all_names if any(n.endswith(f"__{w}") for w in wanted)]
+
+
+# ---------------------------------------------------------------------------
+# delegate：把"启动一个子 Agent"注册成普通工具
+# ---------------------------------------------------------------------------
 def _register_delegate(cfg: Config, llm, trace, mcp_names: list[str], on_event) -> None:
-    """把 delegate 注册成一个普通工具——这是多 Agent 最巧妙的地方：
-    在主管眼里，"叫一个子 Agent" 和 "读一个文件" 没有任何区别，都是调一个工具。"""
+    """这是多 Agent 最巧妙的地方：
+    在主管眼里，"叫一个子 Agent"和"读一个文件"没有任何区别，都是调一个工具。"""
 
     def delegate(worker: str, task: str) -> str:
         spec = WORKER_SPECS.get(worker)
         if spec is None:
             return f"[错误] 没有名为 {worker} 的子 Agent，可选：{list(WORKER_SPECS)}"
 
-        tools = collect(spec["tools"])
-        if spec["mcp"]:
-            tools.update(collect(mcp_names))
-
+        names = list(spec["tools"]) + _mcp_subset(mcp_names, spec["mcp"])
         sub = Agent(
             name=f"worker:{worker}",
             cfg=cfg,
             llm=llm,
-            tools=tools,
+            tools=collect(names),
             system_prompt=spec["prompt"],
             max_steps=spec["max_steps"],
             trace=trace,
@@ -120,14 +171,14 @@ def _register_delegate(cfg: Config, llm, trace, mcp_names: list[str], on_event) 
             depth=1,
         )
         if trace:
-            trace.event("delegate", frm="supervisor", to=worker, task=task[:200])
+            trace.event("delegate", frm="tech_lead", to=worker, task=task[:200])
         return sub.run(task)
 
     register_tool(
         Tool(
             name="delegate",
-            description="把一个子任务交给专职子 Agent 处理，返回它的结论。"
-            "complex 任务请拆成子任务分别委派。",
+            description="把一个子任务交给专职子 Agent 处理并返回它的结论。"
+                        "改代码必须给 refactorer，安全审查给 reviewer，跑测试给 tester。",
             parameters=DELEGATE_SCHEMA,
             fn=delegate,
             source="delegate",
@@ -135,35 +186,27 @@ def _register_delegate(cfg: Config, llm, trace, mcp_names: list[str], on_event) 
     )
 
 
-# 主管（SuperAgent）能用的工具：只有"看"和"轻计算"。
-# 故意不给 run_python / make_chart / write_file —— 这样"干活"必须委派给子 Agent，
-# 主管才能真正扮演"规划者 + 汇总者"的角色。这也是多 Agent 架构最核心的取舍。
-SUPERVISOR_TOOLS = ["list_dir", "read_file", "calculator", "list_skills", "load_skill"]
-
-# 单 Agent 模式用：全部工具都给，用来对比"一个 Agent 全干"的效果
-ALL_TOOLS = SUPERVISOR_TOOLS + ["run_python", "make_chart", "write_file", "http_get"]
-
-SIMPLE_PROMPT = """你是一个数据分析助手，运行在「思考 → 调用工具 → 观察结果」的循环里。
-
-规则：
-1. 不要凭空猜测数据，具体数字必须来自工具返回。
-2. 需要读文件、计算、画图时用工具，不要心算。
-3. 打招呼、问你能做什么这类问题直接回答，不必调用工具。
-4. 回答用中文，结论先行，给出关键数字和文件路径。
-5. 工具返回 [错误] 时，读错误信息并换一种做法。"""
+# ---------------------------------------------------------------------------
+# 组装
+# ---------------------------------------------------------------------------
+# 主管刻意**没有** write_file / replace_in_file / run_tests：
+# 想改代码只能委派，这是用工具集约束来保证多 Agent 不是摆设。
+TECH_LEAD_TOOLS = ["list_files", "read_file", "search_code", "list_skills", "load_skill"]
+ALL_TOOLS = ["list_files", "read_file", "search_code", "replace_in_file", "write_file",
+             "run_tests", "list_skills", "load_skill"]
 
 
 def build_basic(cfg: Config, llm, trace=None, on_event=None) -> Agent:
-    """不带多 Agent 的版本，用来对比"单 Agent 也能干活"。"""
+    """单 Agent 版本：所有工具一个人拿，用来和"多 Agent"做对比。"""
     return Agent("assistant", cfg, llm, collect(ALL_TOOLS), SIMPLE_PROMPT,
                  trace=trace, on_event=on_event)
 
 
-def build_supervisor(cfg: Config, llm, trace=None, mcp_names: list[str] | None = None,
-                     on_event=None) -> Agent:
-    """带 MCP 工具 + 2 个子 Agent 的完整版本。"""
+def build_tech_lead(cfg: Config, llm, trace=None, mcp_names: list[str] | None = None,
+                    on_event=None) -> Agent:
+    """完整的 Super Agent：MCP 工具 + 3 个子 Agent。"""
     mcp_names = mcp_names or []
-    tools = collect(SUPERVISOR_TOOLS + mcp_names)
+    tools = collect(TECH_LEAD_TOOLS + _mcp_subset(mcp_names, ["status", "diff", "log", "commit"]))
     _register_delegate(cfg, llm, trace, mcp_names, on_event)
     tools["delegate"] = collect(["delegate"])["delegate"]
-    return Agent("supervisor", cfg, llm, tools, SUPERVISOR_PROMPT, trace=trace, on_event=on_event)
+    return Agent("tech_lead", cfg, llm, tools, TECH_LEAD_PROMPT, trace=trace, on_event=on_event)

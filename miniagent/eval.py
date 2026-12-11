@@ -16,7 +16,7 @@ import json
 import time
 from pathlib import Path
 
-from .agents import build_supervisor
+from .agents import build_tech_lead
 from .config import EVAL_CASES, RUNS, Config
 from .trace import Trace
 
@@ -56,7 +56,7 @@ def run_eval(cfg: Config, llm, mcp_names: list[str] | None = None,
 
     for i, case in enumerate(cases, 1):
         trace = Trace(name=f"eval-{case['id']}")
-        agent = build_supervisor(cfg, llm, trace, mcp_names or [])
+        agent = build_tech_lead(cfg, llm, trace, mcp_names or [])
         answer = agent.run(case["task"])
         tools_called = [e["name"] for e in trace.events if e["kind"] == "tool"]
         ok, why = check(case, tools_called, answer)

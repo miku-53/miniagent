@@ -1,0 +1,196 @@
+#!/usr/bin/env python
+"""网页版 UI：浏览器里的"左边 diff、右边对话流"。
+
+它只做三件事，没有任何框架：
+  1. GET /            返回一个 HTML 文件
+  2. GET /api/state   返回当前仓库状态（测试结果、diff、提交记录）
+  3. GET /api/run     SSE 流：边跑 Agent 边把事件推给浏览器
+
+真正的逻辑一行都不在这里 —— 全在 miniagent/ 里。
+这个文件只是把 Agent 的事件"翻译"成浏览器能画的 JSON。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from miniagent.agents import build_tech_lead
+from miniagent.config import get_config
+from miniagent.llm import make_llm
+from miniagent.repoutil import REPO, ensure_repo, git, list_repo_files, reset_repo, run_tests
+from miniagent.trace import Trace
+
+ROOT = Path(__file__).resolve().parent
+INDEX = ROOT / "web" / "index.html"
+
+DEMO_TASK = (
+    "重构 legacy/shop.py，让 tests/ 里的 10 个测试全部通过。"
+    "不许修改 tests/ 目录，不许删功能，保持公共接口不变。最后用 git 提交。"
+)
+
+# MCP 客户端全局只开一份，避免每次请求都新起一个子进程
+_LOCK = threading.Lock()
+_mcp_client = None
+_mcp_names: list[str] = []
+
+
+def _ensure_mcp() -> list[str]:
+    global _mcp_client, _mcp_names
+    if _mcp_client is not None:
+        return _mcp_names
+    from miniagent.mcp_client import connect_git_server
+
+    _mcp_client, _mcp_names = connect_git_server()
+    return _mcp_names
+
+
+def snapshot() -> dict:
+    """当前仓库状态，前端用它渲染左侧面板。"""
+    ensure_repo()
+    _, diff = git("diff", "--no-color")
+    _, log = git("log", "--oneline", "--no-color", "-8")
+    return {
+        "tests": run_tests(detail=False),
+        "diff": diff[:20000],
+        "log": log.strip() or "(还没有提交)",
+        "files": list_repo_files(),
+        "repo": str(REPO),
+    }
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):  # 安静点，别刷屏
+        pass
+
+    # -- 响应工具 ---------------------------------------------------------
+    def _send_bytes(self, body: bytes, ctype: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj) -> None:
+        self._send_bytes(json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                         "application/json; charset=utf-8")
+
+    # -- 路由 -------------------------------------------------------------
+    def do_GET(self) -> None:  # noqa: N802
+        url = urlparse(self.path)
+        path, query = url.path, parse_qs(url.query)
+
+        if path in ("/", "/index.html"):
+            if not INDEX.exists():
+                self._send_bytes(b"index.html missing", "text/plain; charset=utf-8")
+                return
+            self._send_bytes(INDEX.read_bytes(), "text/html; charset=utf-8")
+        elif path == "/api/state":
+            self._json(snapshot())
+        elif path == "/api/reset":
+            reset_repo()
+            self._json(snapshot())
+        elif path == "/api/run":
+            task = (query.get("task", [""])[0] or "").strip() or DEMO_TASK
+            self._stream(task)
+        else:
+            self.send_error(404)
+
+    # -- SSE --------------------------------------------------------------
+    def _stream(self, task: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+        def emit(kind: str, data: dict) -> None:
+            payload = json.dumps({"kind": kind, **data}, ensure_ascii=False)
+            try:
+                self.wfile.write(f"data: {payload}\n\n".encode("utf-8"))
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionAbortedError):
+                raise SystemExit  # 浏览器关了页面，停下来
+
+        try:
+            with _LOCK:
+                ensure_repo()
+                cfg = get_config()
+                llm = make_llm(cfg)
+                trace = Trace(name="web")
+                agent = build_tech_lead(cfg, llm, trace, _ensure_mcp(), emit)
+
+                emit("meta", {"agent": agent.name, "tools": len(agent.tools),
+                              "model": "mock" if cfg.mock else cfg.model,
+                              "trace": str(trace.path), "task": task})
+                emit("tests", {"summary": run_tests(detail=False)})
+
+                answer = agent.run(task)
+                stats = trace.stats(cfg)
+                emit("answer", {"text": answer})
+                emit("stats", {"stats": stats})
+                emit("diff", {"diff": (git("diff", "--no-color")[1] or "(没有未提交改动)")[:20000],
+                              "log": (git("log", "--oneline", "--no-color", "-8")[1] or "").strip()})
+                emit("done", {})
+        except SystemExit:
+            return
+        except Exception as e:  # noqa: BLE001
+            try:
+                emit("fatal", {"error": f"{type(e).__name__}: {e}"})
+            except Exception:  # noqa: BLE001
+                pass
+        finally:
+            try:
+                self.wfile.flush()
+                self.close_connection = True
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def main(port: int = 8000) -> int:
+    ensure_repo()
+    try:
+        _ensure_mcp()
+    except Exception as e:  # noqa: BLE001
+        print(f"[警告] MCP 启动失败：{e}")
+
+    for p in (port, port + 1, port + 2):   # 端口被占就顺延
+        try:
+            server = ThreadingHTTPServer(("127.0.0.1", p), Handler)
+            break
+        except OSError:
+            continue
+    else:
+        print("端口都被占用了，换个 --port 试试")
+        return 1
+
+    url = f"http://127.0.0.1:{p}/"
+    print(f"\n  miniagent Web UI  ->  {url}")
+    print("  Ctrl+C 退出\n")
+    if os.getenv("AGENT_NO_BROWSER") != "1":
+        try:
+            webbrowser.open(url)
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n[退出]")
+    finally:
+        server.server_close()
+        if _mcp_client:
+            _mcp_client.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

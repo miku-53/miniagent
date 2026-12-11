@@ -134,8 +134,8 @@ class MockLLM:
         picked = self._pick(task, names)
         if picked is None:
             return self._final(
-                "（离线模拟）我是一个只会按关键词调用工具的替身。"
-                "配置 .env 里的 AGENT_API_KEY 后可以用真正的模型。",
+                "（离线模拟）我是一个只会按关键词调用工具的替身，没有真正的推理能力。"
+                "在 .env 里配上 AGENT_API_KEY 就能用真模型（deepseek-chat）。",
                 messages,
             )
 
@@ -169,35 +169,29 @@ class MockLLM:
     def _pick(self, task: str, names: set[str]) -> tuple[str, dict] | None:
         t = task.lower()
 
-        if "delegate" in names and any(k in task for k in ("团队", "委派", "拆", "分析任务")):
-            worker = "researcher" if any(k in task for k in ("资料", "调查", "数据是什么")) else "coder"
-            return "delegate", {"worker": worker, "task": task}
+        # 主管：要改代码就得委派
+        if "delegate" in names and any(k in task for k in ("重构", "改", "修", "提交")):
+            return "delegate", {"worker": "refactorer", "task": task}
 
-        if "load_skill" in names and any(k in task for k in ("技能", "skill", "流程")):
-            return "load_skill", {"name": "data_analysis"}
+        if "list_files" in names and any(k in task for k in ("文件", "结构", "项目里")):
+            return "list_files", {}
 
-        if "calculator" in names and any(k in task for k in ("计算", "算一下", "等于")):
-            return "calculator", {"expression": "1+1"}
+        if "run_tests" in names and any(k in task for k in ("测试", "通过", "失败")):
+            return "run_tests", {}
 
-        if "run_python" in names and any(k in task for k in ("运行", "执行", "跑", "统计")):
-            return "run_python", {"code": "print(sum(range(1, 101)))"}
+        git_status = next((n for n in names if n.endswith("__status")), None)
+        if git_status and any(k in task for k in ("改动", "仓库状态", "未提交")):
+            return git_status, {}
 
-        mcp_now = next((n for n in names if n.endswith("__now")), None)
-        if mcp_now and any(k in task for k in ("时间", "几点", "日期")):
-            return mcp_now, {}
+        if "load_skill" in names and any(k in task for k in ("技能", "手册", "清单")):
+            skill = "security_checklist" if "安全" in task else "refactor_plan"
+            return "load_skill", {"name": skill}
 
-        mcp_cat = next((n for n in names if n.endswith("__dataset_catalog")), None)
-        if mcp_cat and any(k in task for k in ("数据源", "有哪些数据", "目录")):
-            return mcp_cat, {}
+        if "read_file" in names and any(k in task for k in ("读", "看看", "shop.py")):
+            return "read_file", {"path": "legacy/shop.py"}
 
-        if "list_dir" in names and any(k in task for k in ("文件", "目录", "列表")):
-            return "list_dir", {"path": "."}
-
-        if "read_file" in names and any(k in task for k in ("读", "csv", "txt", "内容")):
-            return "read_file", {"path": "sales.csv"}
-
-        if "http_get" in names and t.startswith("http"):
-            return "http_get", {"url": task.strip()}
+        if "search_code" in names and any(k in task for k in ("搜索", "查找", "找")):
+            return "search_code", {"pattern": "def "}
 
         return None
 

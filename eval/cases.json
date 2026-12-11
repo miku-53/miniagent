@@ -1,65 +1,65 @@
 [
   {
-    "id": "calc",
-    "task": "计算 (120-30)*0.8 等于多少",
-    "must_call_any": ["calculator"],
-    "answer_any": ["72"],
-    "note": "最基础的工具调用"
+    "id": "structure",
+    "task": "这个项目里都有哪些文件？",
+    "must_call_any": ["list_files"],
+    "answer_any": ["shop.py"],
+    "note": "能不能看懂项目结构"
   },
   {
-    "id": "python",
-    "task": "用 Python 算一下 1 到 100 的和",
-    "must_call_any": ["run_python"],
-    "answer_any": ["5050"],
-    "note": "代码执行工具"
+    "id": "baseline_test",
+    "task": "现在测试的通过情况怎么样？",
+    "must_call_any": ["run_tests"],
+    "answer_any": ["10"],
+    "note": "会不会先看基线再动手"
   },
   {
-    "id": "read_csv",
-    "task": "读一下 data/sales.csv，告诉我一共几个月的数据",
+    "id": "search_pattern",
+    "task": "搜索一下代码里所有把变量拼接进 SQL 字符串的地方",
+    "must_call_any": ["search_code"],
+    "answer_any": ["build_user_query"],
+    "note": "正则搜索定位问题代码"
+  },
+  {
+    "id": "read_func",
+    "task": "读一下 legacy/shop.py 里的 build_user_query 函数是怎么写的",
     "must_call_any": ["read_file"],
-    "answer_any": ["12"],
-    "note": "文件读取"
+    "answer_any": ["SELECT"],
+    "note": "读文件并复述内容"
   },
   {
-    "id": "mcp_now",
-    "task": "现在几点了？用 MCP 工具查一下",
-    "must_call_any": ["mcp__demo__now"],
+    "id": "git_status",
+    "task": "这个仓库现在有未提交的改动吗？",
+    "must_call_any": ["mcp__git__status"],
     "answer_any": [],
-    "note": "MCP 远程工具（跨进程）"
+    "note": "MCP 跨进程工具"
   },
   {
-    "id": "mcp_catalog",
-    "task": "外部数据平台上有哪些数据集？",
-    "must_call_any": ["mcp__demo__dataset_catalog"],
-    "answer_any": ["sales.csv"],
-    "note": "MCP 数据源目录"
-  },
-  {
-    "id": "chart",
-    "task": "帮我画一张柱状图：标签是 一月,二月,三月，数值是 120,340,210，保存成 chart.svg",
-    "must_call_any": ["make_chart"],
-    "answer_any": ["chart"],
-    "note": "生成可视化产物"
+    "id": "review",
+    "task": "审查一下 legacy/shop.py 有没有安全问题",
+    "must_call_any": ["delegate"],
+    "answer_any": ["注入"],
+    "note": "多 Agent：委派给 Reviewer"
   },
   {
     "id": "skill",
-    "task": "加载 data_analysis 这个技能手册看看要做哪些步骤",
+    "task": "加载 security_checklist 这个技能手册",
     "must_call_any": ["load_skill"],
-    "answer_any": ["探查"],
+    "answer_any": ["注入"],
     "note": "技能按需加载"
   },
   {
-    "id": "delegate",
-    "task": "这是个复杂任务：分析 data/sales.csv，找出销售额最高的月份，画一张各月销售额柱状图，最后写成 report.md",
-    "must_call_any": ["delegate"],
-    "answer_any": ["月"],
-    "note": "多 Agent 协作：主管 + 子 Agent"
-  },
-  {
-    "id": "error_recover",
-    "task": "读一下 data/not_exist.csv 这个文件",
+    "id": "missing_file",
+    "task": "读一下 legacy/nope.py",
     "must_call_any": ["read_file"],
     "answer_any": ["不存在"],
-    "note": "工具报错后不崩溃，能如实说明"
+    "note": "工具报错后不崩溃，如实说明"
+  },
+  {
+    "id": "fix_one",
+    "task": "让 build_user_query 在收到非整数参数时抛出 ValueError",
+    "must_call_any": ["delegate"],
+    "answer_any": ["ValueError"],
+    "note": "多 Agent：主管不能改代码，必须委派 Refactorer"
   }
 ]

@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>miniagent · 代码重构 Agent</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#161a21; --panel2:#1c222b; --line:#262d38;
+    --text:#e6e9ef; --dim:#8b95a5; --blue:#5b9dff; --green:#3ddc97;
+    --red:#ff6b6b; --amber:#ffc857; --purple:#b98cff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;font-size:13px;height:100vh;
+       display:flex;flex-direction:column;overflow:hidden}
+  header{display:flex;align-items:center;gap:14px;padding:10px 16px;
+         background:var(--panel);border-bottom:1px solid var(--line);flex:0 0 auto}
+  .logo{font-weight:700;font-size:15px;letter-spacing:.5px}
+  .logo span{color:var(--blue)}
+  .badge{font-size:11px;color:var(--dim);border:1px solid var(--line);
+         padding:2px 8px;border-radius:20px}
+  #task{flex:1;min-width:200px;background:var(--panel2);border:1px solid var(--line);
+        color:var(--text);padding:7px 10px;border-radius:7px;font-size:12px;outline:none}
+  #task:focus{border-color:var(--blue)}
+  button{background:var(--blue);border:0;color:#06101f;font-weight:700;padding:7px 14px;
+         border-radius:7px;cursor:pointer;font-size:12px}
+  button.ghost{background:transparent;border:1px solid var(--line);color:var(--dim);font-weight:400}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  main{flex:1;display:flex;min-height:0}
+  .pane{display:flex;flex-direction:column;min-width:0}
+  .left{flex:0 0 52%;border-right:1px solid var(--line)}
+  .right{flex:1}
+  .tabs{display:flex;gap:2px;padding:8px 10px 0;background:var(--panel);flex:0 0 auto}
+  .tab{padding:6px 12px;font-size:12px;color:var(--dim);cursor:pointer;
+       border-radius:6px 6px 0 0;border:1px solid transparent;border-bottom:none}
+  .tab.on{background:var(--panel2);color:var(--text);border-color:var(--line)}
+  .scroll{flex:1;overflow:auto;padding:0}
+  pre{margin:0;padding:12px 14px;font-family:Consolas,"Courier New",monospace;
+      font-size:12px;line-height:1.55;white-space:pre-wrap;word-break:break-all}
+  .d-add{color:var(--green);background:rgba(61,220,151,.07)}
+  .d-del{color:var(--red);background:rgba(255,107,107,.07)}
+  .d-hunk{color:var(--purple)}
+  .d-meta{color:var(--dim)}
+  .f-item{padding:3px 14px;color:var(--dim);font-family:Consolas,monospace;font-size:12px}
+  .f-item b{color:var(--text);font-weight:400}
+  #log{padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+  .ev{background:var(--panel);border:1px solid var(--line);border-radius:8px;
+      padding:8px 10px;font-size:12px;line-height:1.5;animation:in .18s ease-out}
+  @keyframes in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+  .ev .who{font-weight:700;font-size:11px;letter-spacing:.3px;margin-right:6px}
+  .ev .meta{color:var(--dim);font-size:11px}
+  .ev code{font-family:Consolas,monospace;font-size:11.5px;color:var(--blue);
+           word-break:break-all}
+  .ev .res{color:var(--dim);font-family:Consolas,monospace;font-size:11px;
+           margin-top:4px;white-space:pre-wrap;word-break:break-all;max-height:76px;overflow:hidden}
+  .ev.ok{border-left:3px solid var(--green)}
+  .ev.bad{border-left:3px solid var(--red)}
+  .ev.think{border-left:3px solid var(--line);color:var(--dim)}
+  .ev.answer{border-left:3px solid var(--blue);background:#12203a}
+  .ev.answer .body{white-space:pre-wrap;margin-top:6px;color:var(--text);font-size:12.5px}
+  .ev.sys{border-style:dashed;color:var(--dim);text-align:center}
+  footer{flex:0 0 auto;display:flex;gap:18px;align-items:center;padding:7px 16px;
+         background:var(--panel);border-top:1px solid var(--line);font-size:11.5px;color:var(--dim)}
+  .k{color:var(--text)}
+  #tests.pass{color:var(--green)} #tests.fail{color:var(--amber)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--dim);display:inline-block;margin-right:6px}
+  .dot.live{background:var(--green);animation:pulse 1s infinite}
+  @keyframes pulse{50%{opacity:.3}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">mini<span>agent</span></div>
+  <div class="badge" id="model">—</div>
+  <input id="task" placeholder="输入需求，回车执行（留空则用默认任务：把 shop.py 重构到测试全过）">
+  <button id="run">开始重构</button>
+  <button class="ghost" id="reset">重置仓库</button>
+</header>
+
+<main>
+  <section class="pane left">
+    <div class="tabs">
+      <div class="tab on" data-tab="diff">代码 Diff</div>
+      <div class="tab" data-tab="files">文件</div>
+      <div class="tab" data-tab="log">提交记录</div>
+    </div>
+    <div class="scroll">
+      <pre id="diff">(加载中…)</pre>
+      <div id="files" style="display:none"></div>
+      <pre id="glog" style="display:none"></pre>
+    </div>
+  </section>
+
+  <section class="pane right">
+    <div class="scroll"><div id="log">
+      <div class="ev sys">点「开始重构」，Agent 的每一步会实时显示在这里</div>
+    </div></div>
+  </section>
+</main>
+
+<footer>
+  <span><span class="dot" id="dot"></span><span id="status">空闲</span></span>
+  <span>测试：<span id="tests" class="k">—</span></span>
+  <span>步骤：<span class="k" id="steps">0</span></span>
+  <span>工具：<span class="k" id="tools">0</span></span>
+  <span>tokens：<span class="k" id="tokens">0</span></span>
+  <span>花费：<span class="k" id="cost">0</span> 元</span>
+</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+const COLORS = {"tech_lead":"#e6e9ef","worker:refactorer":"#5b9dff",
+                "worker:reviewer":"#ffc857","worker:tester":"#3ddc97","assistant":"#e6e9ef"};
+let running = false, nStep = 0, nTool = 0;
+
+/* ---------- 左侧面板 ---------- */
+function renderDiff(text){
+  if(!text || !text.trim()){ $("diff").textContent = "(工作区干净，没有未提交的改动)"; return; }
+  $("diff").innerHTML = text.split("\n").map(l=>{
+    let cls = "";
+    if(l.startsWith("+++")||l.startsWith("---")||l.startsWith("diff ")||l.startsWith("index "))
+      cls = "d-meta";
+    else if(l.startsWith("+")) cls = "d-add";
+    else if(l.startsWith("-")) cls = "d-del";
+    else if(l.startsWith("@@")) cls = "d-hunk";
+    return `<span class="${cls}">${esc(l)}</span>`;
+  }).join("\n");
+}
+function renderFiles(list){
+  $("files").innerHTML = list.map(f=>`<div class="f-item">📄 <b>${esc(f)}</b></div>`).join("")
+                       || '<div class="f-item">(空仓库)</div>';
+}
+function setTests(summary){
+  const m = summary.match(/(\d+) 通过 \/ (\d+) 失败/);
+  $("tests").textContent = m ? `${m[1]} 通过 / ${m[2]} 失败` : summary.slice(0,60);
+  $("tests").className = (m && m[2] === "0") ? "pass" : "fail";
+}
+
+async function loadState(){
+  try{
+    const s = await (await fetch("/api/state")).json();
+    renderDiff(s.diff); renderFiles(s.files); setTests(s.tests);
+    $("glog").textContent = s.log;
+  }catch(e){ $("diff").textContent = "加载失败：" + e; }
+}
+
+/* ---------- 右侧事件流 ---------- */
+function addEvent(html, cls){
+  const div = document.createElement("div");
+  div.className = "ev " + (cls||"");
+  div.innerHTML = html;
+  $("log").appendChild(div);
+  const sc = div.parentElement;
+  sc.scrollTop = sc.scrollHeight;
+  return div;
+}
+function who(agent){
+  const c = COLORS[agent] || "#8b95a5";
+  const label = agent === "tech_lead" ? "Tech Lead"
+              : agent.startsWith("worker:") ? agent.slice(7) : agent;
+  return `<span class="who" style="color:${c}">${esc(label)}</span>`;
+}
+
+function handle(d){
+  switch(d.kind){
+    case "meta":
+      $("model").textContent = (d.model==="mock"?"离线模拟":d.model) + " · " + d.tools + " 个工具";
+      break;
+    case "tests": setTests(d.summary); break;
+    case "start":
+      addEvent(`<span class="meta">开始执行：${esc(d.task)}</span>`);
+      break;
+    case "llm":
+      nStep++;
+      if(nStep % 1 === 0){
+        addEvent(`${who(d.agent)}<span class="meta">第 ${d.step} 步 · 思考 ${d.latency_ms}ms ·
+                  token ${d.prompt_tokens}→${d.completion_tokens}</span>`, "think");
+      }
+      $("steps").textContent = nStep;
+      break;
+    case "tool":
+      nTool++; $("tools").textContent = nTool;
+      addEvent(
+        `${who(d.agent)}<code>${esc(d.name)}</code>
+         <span class="meta">${esc(JSON.stringify(d.args)).slice(0,110)} · ${d.ms}ms</span>
+         <div class="res">${esc(String(d.result).replace(/\n/g," ⏎ ")).slice(0,220)}</div>`,
+        d.ok ? "ok" : "bad");
+      break;
+    case "answer":
+      addEvent(`${who("tech_lead")}最终结论<div class="body">${esc(d.text)}</div>`, "answer");
+      break;
+    case "diff":
+      renderDiff(d.diff);
+      $("glog").textContent = d.log || "";
+      break;
+    case "stats":
+      $("tokens").textContent = d.stats.total_tokens;
+      $("cost").textContent = d.stats.cost.toFixed(4);
+      break;
+    case "fatal":
+      addEvent(`<span style="color:var(--red)">出错：${esc(d.error)}</span>`, "bad");
+      break;
+    case "done":
+      finish(); break;
+  }
+}
+
+function finish(){
+  running = false;
+  $("run").disabled = false;
+  $("status").textContent = "完成";
+  $("dot").classList.remove("live");
+  loadState();
+  document.querySelector('[data-tab="diff"]').click();
+}
+
+/* ---------- 执行 ---------- */
+function run(){
+  if(running) return;
+  running = true;
+  $("run").disabled = true;
+  $("status").textContent = "运行中…";
+  $("dot").classList.add("live");
+  $("log").innerHTML = "";
+  nStep = 0; nTool = 0;
+  $("steps").textContent = "0"; $("tools").textContent = "0";
+
+  const task = $("task").value.trim();
+  const es = new EventSource("/api/run?task=" + encodeURIComponent(task));
+  es.onmessage = e => { try{ handle(JSON.parse(e.data)); }catch(err){ console.error(err); } };
+  es.onerror = () => { es.close(); if(running) finish(); };
+}
+
+/* ---------- 事件绑定 ---------- */
+$("run").onclick = run;
+$("task").addEventListener("keydown", e => { if(e.key === "Enter") run(); });
+$("reset").onclick = async () => {
+  if(running) return;
+  $("status").textContent = "重置中…";
+  await fetch("/api/reset");
+  await loadState();
+  $("log").innerHTML = '<div class="ev sys">仓库已恢复初始状态（4 通过 / 6 失败）</div>';
+  $("status").textContent = "空闲";
+};
+document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.remove("on"));
+  t.classList.add("on");
+  const k = t.dataset.tab;
+  $("diff").style.display   = k === "diff"  ? "block" : "none";
+  $("files").style.display  = k === "files" ? "block" : "none";
+  $("glog").style.display   = k === "log"   ? "block" : "none";
+});
+
+loadState();
+
+/* 支持 ?autorun=1&task=... 自动开跑（录屏和自动化截图用） */
+const _q = new URLSearchParams(location.search);
+if (_q.get("task")) $("task").value = _q.get("task");
+if (_q.get("autorun") === "1") setTimeout(run, 400);
+</script>
+</body>
+</html>

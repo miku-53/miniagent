@@ -165,9 +165,13 @@ class MCPClient:
         return names
 
 
-def connect_demo_server(name: str = "demo") -> tuple[MCPClient, list[str]]:
-    """启动项目自带的 demo MCP server 并注册它的工具。"""
-    client = MCPClient([sys.executable, "-m", "miniagent.mcp_server"], name=name).start()
+def connect_git_server(name: str = "git") -> tuple[MCPClient, list[str]]:
+    """启动项目自带的 Git MCP server 并注册它的工具。
+
+    注意：这里启动的是一个**独立进程**，Agent 通过 stdio 上的 JSON-RPC 和它说话，
+    和直接 import 一个函数在本质上是不同的（进程隔离、协议标准、可替换实现）。
+    """
+    client = MCPClient([sys.executable, "-m", "miniagent.mcp_git"], name=name).start()
     info = client.initialize()
     names = client.register_tools()
     label = info.get("serverInfo", {}).get("name", "?")

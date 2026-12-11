@@ -1,38 +1,34 @@
-﻿# miniagent —— 从零手写的 Agent
+# miniagent —— 代码重构与 Code Review Agent
 
-> 课程作业：构建一个自己的 Agent，包含 Agent 循环、工具调用、MCP、技能、多 Agent 协作，
-> 外加一个独立功能（轨迹追踪 + 自动评测）。
+> 课程作业：构建一个自己的 Agent。
+> 场景：接手一段遗留烂代码，让 Agent 自己读懂它、改对它、验证它、提交它。
 
-**规模**：约 1560 行 Python（非空行，含中文注释），**零第三方依赖**（连 `openai` 库都不用，模型调用是手写的 HTTP 请求）。
 **一句话原理**：`while 还没结束: 让模型想 → 它要工具就跑工具 → 把结果喂回去`。
+测试跑不过就再改一轮，改到 10/10 为止。
+
+**规模**：约 1800 行 Python（非空行）+ 260 行前端，**零第三方依赖**（连 `openai` 库都不用，模型调用是手写的 HTTP 请求）。
+
+**实测效果**：一次真实运行把 `legacy/shop.py` 从 **4 个测试通过 / 6 个失败** 改到 **10/10 全过**，
+中途 Reviewer 还挑出 2 个连原作者都没意识到的安全漏洞（`NaN` 绕过负数校验、`Decimal` 精度泄漏），
+Refactorer 修完才提交。全程 49 步、68 次工具调用、0 次失败，花费约 0.3 元。
+
+![网页版界面](docs/ui-preview.png)
+
+*左边是实时 diff，右边是四个 Agent 的对话流，底部是测试通过率和 token 成本。*
 
 ---
 
 ## 一、30 秒跑起来
 
 ```bash
-# 1. 配置模型（把 .env.example 复制成 .env，填入 API Key）
-#    没有 Key 也能跑：会自动进入离线模拟模式，整个循环照样能走完
-
-# 2. 交互模式
-python run.py
-
-# 3. 一句话执行
-python run.py ask "统计 data/sales.csv 的全年销售额，画出各月柱状图"
-
-# 4. 完整演示（答辩录屏用这个）
-python run.py demo
-
-# 5. 跑评测集，输出通过率
-python run.py eval
-
-# 6. 看某次运行的轨迹
-python run.py trace
+python run.py demo     # 完整演示：基线测试 -> Agent 重构 -> 验收 -> git 记录
+python run.py web      # 网页版：左边 diff，右边 Agent 对话流
+python run.py          # 交互模式
+python run.py eval     # 跑评测集，输出通过率
 ```
 
-Windows 上也可以直接双击 `run.bat`。
-
-支持任意 Python 3.9+，不需要 `pip install` 任何东西。
+Windows 上也可以双击 `run.bat`。支持任意 Python 3.9+，不需要 `pip install` 任何东西。
+没有配 API Key 时会自动进入离线模拟模式，循环照样能走完。
 
 ---
 
@@ -40,15 +36,15 @@ Windows 上也可以直接双击 `run.bat`。
 
 | 板书要求 | 本项目的实现 | 代码位置 |
 |---|---|---|
-| 1. 构建一个自己的 Agent（要有源码） | 全部核心逻辑自己写，没有任何框架 | `miniagent/` 整个目录 |
-| 2① 工作流 loop | `while` 循环：思考 → 调工具 → 观察 → 再思考 | `miniagent/loop.py` |
-| 2 tool use | 一个函数 + 一行装饰器 = 一个工具，签名自动转 JSON Schema | `miniagent/tools.py` |
-| 2 MCP | 手写的 MCP stdio 客户端 + 配套的 demo server | `miniagent/mcp_client.py`、`mcp_server.py` |
-| 2 skills | `SKILL.md` 操作手册，按需加载进上下文 | `miniagent/skills/`、`load_skill` 工具 |
-| 2④ 2 Agent + SuperAgent | 主管 + researcher + coder，用 `delegate` 工具编排 | `miniagent/agents.py` |
-| 3. 有独立的不同的功能 | ①轨迹追踪与成本统计 ②9 题自动评测与通过率 | `miniagent/trace.py`、`eval.py` |
-| 要求：源码 + 工作过程 | 每次运行自动生成 JSONL 轨迹，可渲染成步骤树 | `runs/*.jsonl` |
-| 要求：对源码各功能很了解 | 答辩问答手册，20 个必答题 | `docs/答辩必答.md` |
+| 1. 构建一个自己的 Agent（有源码） | 全部核心逻辑自己写，没有任何框架 | `miniagent/` |
+| 2① 工作流 loop（Plan-and-Solve） | Tech Lead 先出计划，再循环执行、验、回退 | `loop.py` 的 `run()`；`agents.py` 的提示词 |
+| 2 tool use | 函数签名自动转 JSON Schema，8 个工具 | `tools.py` |
+| 2 MCP | **手写的 Git MCP Server**（status/diff/log/commit） | `mcp_client.py`、`mcp_git.py` |
+| 2 skills | 3 份操作手册：重构流程 / 安全清单 / 失败定位 | `skills/`、`load_skill` |
+| 2④ Super Agent | Tech Lead + Refactorer + Reviewer + Tester | `agents.py` |
+| 3. 独立的不同的功能 | ①trace 轨迹与成本统计 ②9 题自动评测 ③网页版可视化 | `trace.py`、`eval.py`、`webui.py` |
+| 要求：源码 + 工作过程 | 每次运行生成 JSONL 轨迹；每次改代码进 git | `runs/`、`workspace/repo` |
+| 要求：对源码很了解 | 25 道答辩必答题 | `docs/答辩必答.md` |
 
 ---
 
@@ -58,7 +54,7 @@ Windows 上也可以直接双击 `run.bat`。
 while step < max_steps:
     resp = llm.chat(messages, tools)          # ① 想：下一步干什么
     messages.append(resp.raw)                 #    把模型回复接回历史
-    if not resp.tool_calls:                   # ② 模型说完了 → 结束
+    if not resp.tool_calls:                   # ② 模型说完了 -> 结束
         return resp.content
     for call in resp.tool_calls:              # ③ 做：执行工具
         result = tools[call.name](**call.args)
@@ -67,84 +63,110 @@ while step < max_steps:
                          "content": result})
 ```
 
-**为什么要循环，不能一次问完？**
-因为模型不知道工具会返回什么。"先看看 CSV 有几列" —— 只有真读了文件才知道；
-"下一步"必须等结果回来才能定。这是 Agent 和普通聊天机器人的本质区别。
+**为什么必须是循环？** 因为"下一步做什么"取决于工具返回什么。
+测试跑出 `test_no_float_error` 失败之前，模型不可能知道要去改 `cart_total` 的累加方式。
+这不是设计上的选择，是任务本身的性质决定的。
 
 ---
 
-## 四、目录结构
+## 四、四个 Agent 怎么分工
+
+```
+                    ┌─────────────────────────┐
+     用户需求 ────▶ │  Tech Lead（技术负责人） │
+                    │  只规划/分派/验收/提交   │
+                    └───────────┬─────────────┘
+                 ┌──────────────┼──────────────┐
+                 ▼              ▼              ▼
+        ┌──────────────┐ ┌────────────┐ ┌────────────┐
+        │ Refactorer   │ │ Reviewer   │ │ Tester     │
+        │ 真正改代码    │ │ 挑安全漏洞  │ │ 跑测试定位  │
+        └──────────────┘ └────────────┘ └────────────┘
+                 └──────────────┴──────────────┘
+                     共享 Git MCP（diff / log / commit）
+```
+
+关键设计：**Tech Lead 没有 `write_file` 和 `replace_in_file`**。
+不是提示词求它别自己动手，而是它根本没这个能力——想改代码只能委派。
+这是用工具集约束来保证"多 Agent 不是摆设"。
+
+---
+
+## 五、目录结构
 
 ```
 agent/
-├─ run.py                    命令行入口（chat / ask / demo / eval / trace / tools / mcp）
-├─ run.bat                   Windows 双击启动
-├─ .env / .env.example       模型配置（.env 不进 git）
+├─ run.py                     命令行入口
+├─ webui.py                   网页版后端（标准库 http.server + SSE）
+├─ web/index.html             网页版前端（单文件，无构建）
 ├─ miniagent/
-│  ├─ config.py              配置：路径、模型、预算、价格
-│  ├─ llm.py                 模型调用：RealLLM（手写 HTTP）+ MockLLM（离线）
-│  ├─ loop.py                ★ Agent 主循环、上下文裁剪、防死循环
-│  ├─ tools.py               工具注册表 + 9 个内置工具 + 技能加载
-│  ├─ agents.py              多 Agent：主管 + researcher + coder
-│  ├─ mcp_client.py          MCP 客户端（JSON-RPC over stdio）
-│  ├─ mcp_server.py          自写的 demo MCP server（2 个远程工具）
-│  ├─ trace.py               轨迹记录、统计、渲染
-│  ├─ eval.py                评测：跑题库、算通过率、出报告
-│  └─ skills/
-│     ├─ data_analysis/SKILL.md    数据分析标准流程
-│     └─ report_writing/SKILL.md   报告写作规范
-├─ eval/cases.json           9 道评测题
-├─ data/                     演示数据集（sales.csv、students.csv）
-├─ workspace/                Agent 的产物（图、报告）
-└─ runs/                     轨迹与评测报告
+│  ├─ loop.py                 ★ Agent 主循环、上下文裁剪、防死循环
+│  ├─ tools.py                工具注册表 + 8 个内置工具
+│  ├─ agents.py               四个 Agent 的提示词与编排
+│  ├─ mcp_client.py           MCP 客户端（JSON-RPC over stdio）
+│  ├─ mcp_git.py              Git MCP Server
+│  ├─ repoutil.py             工作仓库：复制、git、跑测试
+│  ├─ trace.py                轨迹记录与统计
+│  ├─ eval.py                 自动评测
+│  ├─ llm.py                  模型调用（手写 HTTP）+ 离线 Mock
+│  └─ skills/                 3 份操作手册
+├─ demo/
+│  ├─ legacy/shop.py          故意写烂的遗留代码（6 处问题）
+│  └─ tests/test_shop.py      10 个测试，其中 6 个失败
+├─ eval/cases.json            9 道评测题
+├─ workspace/repo/            Agent 真正动手改的那份仓库（每次 demo 重置）
+└─ runs/                      轨迹与评测报告
 ```
 
 ---
 
-## 五、三个关键设计决策
+## 六、三个关键设计决策
 
 **1. 为什么不用 LangChain / AutoGen？**
 用框架三小时能跑出 demo，但老师问"工具结果是怎么回填的""上下文超了怎么办"就答不上来。
-自己写 1500 多行，每一行都在脑子里，而且**没有黑盒**。这是"独立考核"最实际的保障。
+自己写 1800 行，每一行都在脑子里，而且**没有黑盒**。
 
 **2. 为什么连 `openai` 库都不用？**
-`/chat/completions` 就是一个 POST 请求。用 `urllib` 手写之后：
-- 老师的电脑上不需要任何安装，`python run.py` 直接跑，答辩不会因为环境挂掉；
-- "模型的输入输出到底长什么样"这个问题，可以直接指着代码回答。
+`/chat/completions` 就是一个 POST 请求。用 `urllib` 手写之后：老师电脑上不需要任何安装，
+`python run.py` 直接跑；而且"模型的输入输出到底长什么样"可以指着代码回答。
 
-**3. 为什么主管 Agent 拿不到 `run_python`？**
-因为要逼出真正的多 Agent 分工。如果主管自己能写代码，它就会把所有活干完，
-"2 个 Agent + SuperAgent" 就成了摆设。**不给它工具，是最有效的架构约束。**
-
----
-
-## 六、Agent 每次运行留下什么
-
-```
-runs/20261211-022908-run.jsonl     一行一个事件的完整轨迹
-runs/eval-report.md                评测通过率表格
-workspace/sales_chart.svg          生成的图表
-workspace/report.md                生成的报告
-```
-
-用 `python run.py trace` 可以把轨迹渲染成：
-
-```
-[开始] 2026-12-11 02:29:08
-[01] supervisor   思考 step=1 461ms  tokens 1092→27
-     OK   supervisor   调用 mcp__demo__dataset_catalog({})  0ms
-          结果: 外部数据平台可用数据集：...
-[02] supervisor   思考 step=2 507ms  tokens 1202→111
-[完成] supervisor -> 外部数据平台目前有 2 个数据集...
-思考 2 次 | 工具调用 1 次（失败 0） | tokens 1386 | 约 0.0016 元 | 总耗时 1.0s
-```
+**3. 为什么禁止改测试？**
+测试是"甲方的验收标准"。改测试让测试变绿，等于把问题藏起来。
+这条规则不靠提示词求模型遵守，而是**写死在工具层**：`write_file` 和 `replace_in_file` 一看到
+`tests/` 开头的路径就直接返回错误。答辩时这个细节很好用。
 
 ---
 
-## 七、已知限制（答辩时可以主动说，显得清楚边界）
+## 七、证据：一次真实运行的轨迹
 
-1. **子 Agent 是串行执行的**，没有做并行（`delegate` 两次调用会一次一个）。
-2. **上下文裁剪是"砍最老的消息"**，不是摘要压缩，极端长对话会丢细节。
-3. **`run_python` 没有沙箱**，只做了"写文件必须在 workspace 下"的软约束，不适合跑不可信代码。
-4. **MockLLM 只是关键词规则**，用来验证框架，不代表任何智能。
-5. 评测题只有 9 道，样本量小，通过率只能当趋势看。
+```
+[01] 思考  1283ms  token 1445->44
+     -> list_files()            11ms   OK
+     -> list_skills()            0ms   OK
+[02] 思考   856ms  token 1612->105
+     -> read_file(legacy/shop.py)  1ms  OK
+     -> load_skill(refactor_plan)  0ms  OK
+...
+[worker:reviewer] 审查发现 2 个严重问题（NaN 绕过校验、Decimal 精度泄漏）
+...
+[47] -> mcp__git__commit(...)   241ms  OK  已提交
+[48] -> mcp__git__status()       65ms  OK  (工作区干净)
+```
+
+```
+【2】验收：再跑一遍测试
+测试结果：10 通过 / 0 失败（共 10）
+全部通过。
+```
+
+轨迹文件在 `runs/*.jsonl`，用 `python run.py trace` 可以渲染成步骤树。
+
+---
+
+## 八、已知限制（主动说，比被问出来好）
+
+1. **子 Agent 是串行执行的**，`delegate` 两次调用会一次一个，没做并行。
+2. **上下文裁剪是"砍最老的消息"**，不是摘要压缩，超长对话会丢细节。
+3. **评测题只有 9 道**，样本量小，通过率只能当趋势看。
+4. **重构只覆盖单个文件**，没有做跨文件依赖分析。
+5. **网页版是单用户单线程**的（`_LOCK` 串行），不支持并发访问。
