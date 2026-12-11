@@ -120,24 +120,115 @@ agent/
 
 ---
 
-## 六、三个关键设计决策
+## 六、三个关键设计决策（答辩必问）
 
-**1. 为什么不用 LangChain / AutoGen？**
-用框架三小时能跑出 demo，但老师问"工具结果是怎么回填的""上下文超了怎么办"就答不上来。
-自己写 1800 行，每一行都在脑子里，而且**没有黑盒**。
+### 1. 为什么不用 LangChain / AutoGen？
 
-**2. 为什么连 `openai` 库都不用？**
-`/chat/completions` 就是一个 POST 请求。用 `urllib` 手写之后：老师电脑上不需要任何安装，
-`python run.py` 直接跑；而且"模型的输入输出到底长什么样"可以指着代码回答。
+**① 这个作业考的是原理，不是产出。**
+框架的价值是省掉胶水代码，代价是把关键逻辑藏进抽象层。老师问"工具结果怎么回填的""上下文超了怎么办"
+"为什么不会死循环"——用框架只能答"框架处理的"；自己写可以指着一行
+`messages.append({"role": "tool", "tool_call_id": ..., "content": ...})` 讲清楚。
+**答辩考的是你能不能解释，不是能不能跑。**
 
-**3. 为什么禁止改测试？**
-测试是"甲方的验收标准"。改测试让测试变绿，等于把问题藏起来。
-这条规则不靠提示词求模型遵守，而是**写死在工具层**：`write_file` 和 `replace_in_file` 一看到
-`tests/` 开头的路径就直接返回错误。答辩时这个细节很好用。
+**② 框架的抽象和真实协议之间隔了一层。**
+LangChain 的 `AgentExecutor`、AutoGen 的 `ConversableAgent`、LangGraph 的 state graph，
+每个都有自己的概念体系。你得先学它的概念，再把它映射回 OpenAI 的 `messages` / `tool_calls`。
+直接写协议，学的是**所有大模型 API 通用的那一套**——今天 DeepSeek、通义、Kimi、本地 vLLM 全是这个形状。
+
+**③ 调试成本反而更高。**
+框架出错时（工具参数解析失败、循环不收敛、消息格式不对），你要么读框架源码，要么猜。
+自己写的话，`loop.py` 的 `_execute()` 二十行 try/except 把所有失败路径都覆盖了，出错位置一眼看到行号。
+
+**④ 答辩现场最怕装不上包。**
+框架版 hello world 要 `pip install langchain langchain-openai ...`，几十个依赖，一次网络抖动就翻车。
+本项目 0 依赖，`python run.py` 直接跑。这不是洁癖，是把**最可能的翻车点从根上消掉**。
+
+**⑤ 这个作业要的多 Agent 形态，框架不一定更省事。**
+需求是"一个主管 + 三个各带不同工具的子 Agent，主管不能写代码"。用 LangGraph 要建模成状态机，
+用 AutoGen 要配 GroupChat，两个都得学新概念。而"把子 Agent 封装成一个普通工具 `delegate`"
+只要 30 行，还复用了已有的循环、错误处理、轨迹。
+
+> **要诚实说的反面**：如果是上线生产——需要持久化、可观测、多模型路由、人工审批——
+> 那 LangGraph 这类平台是有价值的，不该重复造轮子。
+> 我不是反对框架，是这个作业的场景下，自己写 1800 行的收益（讲得清 + 零依赖 + 完全可控）
+> 明显高于成本。
+
+### 2. 为什么连 `openai` 库都不用？
+
+**① 它真的不是必需品。** `/chat/completions` 就是一个 POST JSON，请求体四个关键字段：
+
+```json
+{"model": "...", "messages": [...], "tools": [...], "temperature": 0.2}
+```
+
+响应里要用的是 `choices[0].message`，里面有 `content` 和 `tool_calls`。
+`urllib.request` 三十行写完，就是 `llm.py` 的 `RealLLM._post_with_retry`。
+
+**② 依赖 = 失败风险。** 这台机器上 4 个 Python，只有 `E:\python3.11` 装了 `openai`。
+老师的电脑上大概率没装。现场 `pip install` 卡住 = 演示失败。
+零依赖之后任何 Python 3.9+ 都能跑——包括这台机器上那 4 个里的任意一个。
+
+**③ 看得见的代码才讲得清。** "请求体长什么样、模型怎么告诉我要调工具、我怎么把结果接回去"，
+这三个问题在 `llm.py` 里都能逐行指着回答。用 SDK 的话这一层是别人的代码。
+
+**④ 顺带得到的最大好处：换供应商只改三行配置。** 见下一节。
+
+### 3. 为什么禁止改测试？
+
+测试是"甲方的验收标准"。改测试让测试变绿，等于把问题藏起来——在真实项目里这是事故。
+这条规则**不靠提示词求模型遵守，而是写死在工具层**：`write_file` 和 `replace_in_file` 里
+`_is_protected()` 检查路径，`tests/` 开头直接返回错误，根本写不进去。
+答辩时这个细节很好用：老师问"你怎么保证它不作弊"，这就是答案。
 
 ---
 
-## 七、证据：一次真实运行的轨迹
+## 七、换模型 / 换供应商：只改 `.env`，然后跑 `check`
+
+因为代码是直接说协议的，**任何兼容 OpenAI 接口的服务都能直接接**。改三行：
+
+```
+AGENT_API_KEY=xxx
+AGENT_BASE_URL=https://api.deepseek.com/v1
+AGENT_MODEL=deepseek-chat
+```
+
+| 供应商 | `AGENT_BASE_URL` |
+|---|---|
+| DeepSeek | `https://api.deepseek.com/v1` |
+| 阿里百炼（通义千问） | `https://dashscope.aliyuncs.com/compatible-mode/v1` |
+| 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` |
+| 月之暗面 Kimi | `https://api.moonshot.cn/v1` |
+| 硅基流动 | `https://api.siliconflow.cn/v1` |
+| 本地 Ollama | `http://localhost:11434/v1`（key 随便填） |
+| 本地 vLLM / LM Studio / one-api 中转 | 同理 |
+
+改完先跑这个，不用猜：
+
+```bash
+python run.py check
+```
+
+它做两件事：测连通性，再测**工具调用**。真实输出：
+
+```
+[1/2] 连通性测试…
+      OK  模型返回：收到
+[2/2] 工具调用（function calling）测试…
+      支持  发起调用 ping({"msg": "hello"})
+  结论：可以正常使用本项目的全部功能。
+```
+
+**兼容性边界**（这些必须知道，不然现场会翻车）：
+
+1. 模型必须支持 **function calling**。不支持的话它不会返回 `tool_calls`，Agent 就退化成普通聊天，
+   `check` 会直接告诉你"不支持"。
+2. 返回结构要标准：`choices[0].message.tool_calls[].function.arguments` 是 **JSON 字符串**（不是对象）。
+3. 上下文窗口和计费不同，必要时调 `AGENT_TOKEN_BUDGET`。
+4. 实测 `deepseek-reasoner`（推理模型）也能正常跑工具调用，3 次调用 0 失败。
+
+---
+
+## 八、证据：一次真实运行的轨迹
 
 ```
 [01] 思考  1283ms  token 1445->44
@@ -163,7 +254,7 @@ agent/
 
 ---
 
-## 八、已知限制（主动说，比被问出来好）
+## 九、已知限制（主动说，比被问出来好）
 
 1. **子 Agent 是串行执行的**，`delegate` 两次调用会一次一个，没做并行。
 2. **上下文裁剪是"砍最老的消息"**，不是摘要压缩，超长对话会丢细节。

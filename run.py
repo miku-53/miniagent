@@ -309,6 +309,67 @@ def cmd_trace(args) -> int:
     return 0
 
 
+def cmd_check(args) -> int:
+    """验证当前配置能不能跑通：连通性 + 工具调用支持。
+
+    换供应商（DeepSeek / 通义 / 智谱 / Kimi / 本地 Ollama …）时先跑这个，
+    省得在答辩现场才发现模型不支持 tools。
+    """
+    cfg = get_config()
+    print("当前配置：")
+    print(f"  接口   : {cfg.base_url}/chat/completions")
+    print(f"  模型   : {cfg.model}")
+    if cfg.api_key:
+        k = cfg.api_key
+        print(f"  Key    : {k[:7]}...{k[-4:]}（长度 {len(k)}）")
+    else:
+        print("  Key    : (未配置)")
+
+    if cfg.mock:
+        print(f"\n  模式   : 离线模拟（{cfg.mock_reason}）")
+        print("  结论   : 可以跑，但用的是规则引擎不是真模型。")
+        return 0
+
+    llm = make_llm(cfg)
+
+    print("\n[1/2] 连通性测试…")
+    try:
+        r = llm.chat([{"role": "user", "content": "只回复两个字：收到"}])
+        text = (r["content"] or "").strip().replace("\n", " ")[:40]
+        print(f"      OK  模型返回：{text}")
+    except Exception as e:  # noqa: BLE001
+        print(f"      失败：{str(e)[:400]}")
+        print("\n  常见原因：Key 错了 / base_url 少了 /v1 / 网络或代理问题 / 余额用完")
+        return 1
+
+    print("\n[2/2] 工具调用（function calling）测试…")
+    ping = {
+        "type": "function",
+        "function": {
+            "name": "ping",
+            "description": "测试连通性用，调用它并传入 msg 参数",
+            "parameters": {"type": "object",
+                           "properties": {"msg": {"type": "string"}},
+                           "required": ["msg"]},
+        },
+    }
+    try:
+        r = llm.chat([{"role": "user", "content": "请调用 ping 工具，msg 传 'hello'"}], [ping])
+        calls = r["tool_calls"]
+        if calls:
+            print(f"      支持  发起调用 {calls[0]['name']}({json.dumps(calls[0]['arguments'], ensure_ascii=False)})")
+            print("\n  结论：可以正常使用本项目的全部功能。")
+            return 0
+        print("      不支持  模型没有返回 tool_calls")
+        print("\n  结论：这个模型很可能不支持 function calling，"
+              "Agent 的循环会退化成普通聊天。换一个支持 tools 的模型。")
+        return 1
+    except Exception as e:  # noqa: BLE001
+        print(f"      失败：{str(e)[:400]}")
+        print("\n  结论：接口能聊天但不接受 tools 参数，换模型或换供应商。")
+        return 1
+
+
 def cmd_reset(args) -> int:
     print(reset_repo())
     print()
@@ -350,6 +411,7 @@ def main() -> int:
     sp = sub.add_parser("trace", help="查看轨迹")
     sp.add_argument("path", nargs="?", default="")
     sub.add_parser("reset", help="重置工作仓库")
+    sub.add_parser("check", help="检查当前模型配置能不能跑通（连通性 + 工具调用）")
     sub.add_parser("mcp", help="单独启动 Git MCP server")
     sp = sub.add_parser("web", help="打开网页版")
     sp.add_argument("--port", type=int, default=8000)
@@ -358,6 +420,7 @@ def main() -> int:
     handlers = {
         "ask": cmd_ask, "demo": cmd_demo, "eval": cmd_eval, "tools": cmd_tools,
         "trace": cmd_trace, "reset": cmd_reset, "mcp": cmd_mcp, "web": cmd_web,
+        "check": cmd_check,
     }
     handler = handlers.get(args.cmd, cmd_chat)
     try:
