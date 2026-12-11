@@ -57,6 +57,13 @@ USER_TASK = (
     "把它们改掉；项目没有测试的话先补一批测试来验证。最后用 git 提交。"
 )
 
+# 三档预算：给用户一个"跑多深"的选择，而不是只能改 .env
+BUDGETS = {
+    "fast":   (10, "快（约 10 步，1 分钟内，适合小改动）"),
+    "normal": (18, "标准（约 18 步，2~3 分钟，默认）"),
+    "deep":   (28, "彻底（约 28 步，5 分钟内，适合多文件重构）"),
+}
+
 
 # 用独立进程弹系统文件夹选择框：Tk 必须在主线程里跑，不能塞进 HTTP 处理线程。
 _PICK_SCRIPT = (
@@ -287,12 +294,13 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": True})
         elif path == "/api/run":
             task = (query.get("task", [""])[0] or "").strip() or default_task()
-            self._stream(task)
+            budget = (query.get("budget", ["normal"])[0] or "normal").strip()
+            self._stream(task, budget)
         else:
             self.send_error(404)
 
     # -- SSE --------------------------------------------------------------
-    def _stream(self, task: str) -> None:
+    def _stream(self, task: str, budget: str = "normal") -> None:
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
@@ -311,12 +319,15 @@ class Handler(BaseHTTPRequestHandler):
             with _LOCK:
                 ensure_repo()
                 cfg = get_config()
+                steps, budget_label = BUDGETS.get(budget, BUDGETS["normal"])
+                cfg.max_steps = steps          # 按用户选的"跑多深"覆盖步数预算
                 llm = make_llm(cfg)
                 trace = Trace(name="web")
                 agent = build_tech_lead(cfg, llm, trace, _ensure_mcp(), emit)
 
                 emit("meta", {"agent": agent.name, "tools": len(agent.tools),
                               "model": "mock" if cfg.mock else cfg.model,
+                              "budget": budget_label, "steps": steps,
                               "trace": str(trace.path), "task": task})
                 emit("tests", {"summary": run_tests(detail=False)})
 

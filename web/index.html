@@ -29,6 +29,8 @@
   #task{flex:1;min-width:200px;background:var(--panel2);border:1px solid var(--line);
         color:var(--text);padding:7px 10px;border-radius:7px;font-size:12px;outline:none}
   #task:focus{border-color:var(--blue)}
+  #budget{background:var(--panel2);border:1px solid var(--line);color:var(--text);
+          padding:6px 8px;border-radius:7px;font-size:12px;outline:none}
   button{background:var(--blue);border:0;color:#06101f;font-weight:700;padding:7px 14px;
          border-radius:7px;cursor:pointer;font-size:12px}
   button.ghost{background:transparent;border:1px solid var(--line);color:var(--dim);font-weight:400}
@@ -92,6 +94,17 @@
   .guide li{margin-bottom:5px}
   .guide li b{color:var(--blue)}
   .guide .dim{color:var(--dim);font-size:12px}
+  .guide .cols{display:flex;gap:22px;margin:14px 0 16px}
+  .guide .cols>div{flex:1}
+  .guide .col-t{font-size:12px;font-weight:700;margin-bottom:6px}
+  .guide .col-t.ok{color:var(--green)}
+  .guide .col-t.bad{color:var(--red)}
+  .guide ul.mini{margin:0;padding-left:16px;color:#c3cad6;font-size:12px;line-height:1.75}
+  .guide ul.mini li{margin:0}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 16px}
+  .chip{font-size:12px;padding:4px 10px;border:1px solid var(--line);border-radius:14px;
+        color:var(--blue);cursor:pointer;background:var(--panel2)}
+  .chip:hover{border-color:var(--blue);background:#162133}
   footer{flex:0 0 auto;display:flex;gap:18px;align-items:center;padding:7px 16px;
          background:var(--panel);border-top:1px solid var(--line);font-size:11.5px;color:var(--dim)}
   .k{color:var(--text)}
@@ -107,6 +120,11 @@
   <div class="logo">mini<span>agent</span></div>
   <div class="badge" id="model">—</div>
   <input id="task" placeholder="输入需求，回车执行（留空 = 用默认任务）">
+  <select id="budget" title="这次要它跑多深">
+    <option value="fast">快</option>
+    <option value="normal" selected>标准</option>
+    <option value="deep">彻底</option>
+  </select>
   <button id="run">开始重构</button>
   <button id="stop" class="danger" style="display:none">停止</button>
   <button class="ghost" id="onlykey" title="隐藏「思考」行，只留工具调用和结果">只看关键步骤</button>
@@ -116,6 +134,7 @@
 <div class="srcbar">
   <span>当前项目（副本）：</span><code id="srcpath">—</code>
   <span class="sp"></span>
+  <a id="zoom" title="演示时把界面放大一点">放大</a>
   <a id="btnuse" title="选一个文件夹，会复制一份到 workspace/repo，Agent 只改副本">浏览文件夹并导入…</a>
   <a id="btnexport" title="选一个目录，会在里面新建 xxx_fixed 文件夹放改好的代码（原项目不受影响）">导出改动…</a>
   <a id="btndemo" style="display:none">回到内置 demo</a>
@@ -152,6 +171,34 @@
         </ol>
         <p class="dim">跑的时候：右边是它每一步在干什么；左边 Diff 会从空变成红红绿绿的改动；
            底栏的「测试」数字会一路变化，<b>失败数变成 0</b> 就说明成功了。</p>
+        <div class="cols">
+          <div>
+            <div class="col-t ok">它擅长（有客观验收标准）</div>
+            <ul class="mini">
+              <li>修 bug、改行为 —— 测试能验证</li>
+              <li>重构、拆函数、消重复代码</li>
+              <li>补测试、加参数校验</li>
+              <li>修安全问题：注入、eval、精度</li>
+            </ul>
+          </div>
+          <div>
+            <div class="col-t bad">它做不了（没法验证对错）</div>
+            <ul class="mini">
+              <li>降 AI 率 / 查重降重</li>
+              <li>翻译、润色、写文案</li>
+              <li>调界面样式、改图片</li>
+              <li>需要联网查资料的任务</li>
+            </ul>
+          </div>
+        </div>
+
+        <p class="dim">试试这些（点一下就填进输入框）：</p>
+        <div class="chips">
+          <span class="chip" data-task="修掉 app/repository.py 里两处 SQL 字符串拼接，改成参数化查询。其他文件不动，函数签名不变。">修 SQL 注入</span>
+          <span class="chip" data-task="把项目里所有金额计算从 float 改成 Decimal，避免精度误差，并跑测试确认。">金额改 Decimal</span>
+          <span class="chip" data-task="找出所有 except 之后什么都不做的吞异常代码，改成至少记录或重新抛出，并补测试。">修吞异常</span>
+        </div>
+
         <p class="dim">留空输入框 = 执行默认任务：<span id="deftask" style="color:#c3cad6">…</span>
            <a id="filltask" style="color:var(--blue);cursor:pointer">填入输入框</a></p>
         <p class="dim">一次几分钟 · 想重来点「重置仓库」 · 换项目点上方的「浏览文件夹并导入…」</p>
@@ -335,6 +382,28 @@ function rawArgs(name, args){
     .map(([k, v]) => `${k}=${String(v).replace(/\s+/g," ").slice(0,40)}`);
   return parts.join(" ") .slice(0, 90);
 }
+/* 任务类型检查：用户可能提一些"没有验收标准"的要求，提前说清楚 */
+const RISKY = [
+  { re: /去\s*AI|降\s*AI|AI\s*率|AI\s*检测|查重|降重|洗稿/i,
+    msg: "「降 AI 率 / 降重」这类任务没有可执行的验收标准。\n\n" +
+         "Agent 的判断全靠「测试能不能过」。这类任务它改完没法验证，只能凭感觉，\n" +
+         "结果大概率是「看起来更口语了，但到底算不算降下来」谁也不知道。\n\n" +
+         "仍然要试吗？" },
+  { re: /翻译|润色|写一篇|作文|文案|小说|诗/i,
+    msg: "这类「纯文字」任务没有客观验收标准，Agent 会从工程师退化成打字员。\n\n仍然要试吗？" },
+  { re: /改.*(样式|颜色|字体|界面|UI)|css|图片|截图|布局/i,
+    msg: "界面样式 / 图片类改动它没法验证：没有测试，也看不到渲染结果。\n\n仍然要试吗？" },
+];
+
+function humanError(msg){
+  const s = String(msg || "");
+  if (/401/.test(s)) return "API Key 不对，检查 .env 里的 AGENT_API_KEY";
+  if (/402|余额|insufficient|quota/i.test(s)) return "账户余额不足，去平台充值或换一个 Key";
+  if (/429|rate limit/i.test(s)) return "请求太频繁，等十几秒再试";
+  if (/timeout|timed out|超时/i.test(s)) return "网络超时，检查代理设置";
+  return s;
+}
+
 function addEvent(html, cls){
   const div = document.createElement("div");
   div.className = "ev " + (cls||"");
@@ -418,7 +487,7 @@ function handle(d){
       $("cost").textContent = d.stats.cost.toFixed(4);
       break;
     case "fatal":
-      addEvent(`<span style="color:var(--red)">出错：${esc(d.error)}</span>`, "bad");
+      addEvent(`<span style="color:var(--red)">出错：${esc(humanError(d.error))}</span>`, "bad");
       break;
     case "done":
       finish(); break;
@@ -454,6 +523,13 @@ function run(){ if(!running) startRun(); }
 async function startRun(){
   if(running) return;
 
+  // 先做一次"这个要求能不能验证"的检查
+  const typed = $("task").value.trim();
+  const probe = typed || ($("deftask") ? $("deftask").textContent : "");
+  for (const r of RISKY) {
+    if (r.re.test(probe)) { if (!confirm(r.msg)) return; break; }
+  }
+
   // 先抓一次"跑之前"的基线，结束时好对比（4/10 → 10/10）
   try { beforeCounts = (await (await fetch("/api/state")).json()).counts; }
   catch(e) { beforeCounts = null; }
@@ -479,7 +555,8 @@ async function startRun(){
   }, 500);
 
   const task = $("task").value.trim();
-  const es = new EventSource("/api/run?task=" + encodeURIComponent(task));
+  const es = new EventSource("/api/run?task=" + encodeURIComponent(task) +
+                             "&budget=" + encodeURIComponent($("budget").value));
   es.onmessage = e => { try{ handle(JSON.parse(e.data)); }catch(err){ console.error(err); } };
   es.onerror = () => { es.close(); if(running) finish(); };
 }
@@ -494,6 +571,21 @@ $("stop").onclick = async () => {
   $("stop").textContent = "停止中…";
   $("status").textContent = "正在停止（当前这一步跑完就停）";
   try { await fetch("/api/cancel"); } catch(e) { /* 忽略 */ }
+};
+
+/* 显示示例任务按钮（点一下填进输入框） */
+$("log").addEventListener("click", e => {
+  const chip = e.target.closest && e.target.closest(".chip");
+  if (chip) { $("task").value = chip.dataset.task || ""; $("task").focus(); }
+});
+
+/* 演示用的放大 */
+let zoomed = false;
+$("zoom").onclick = () => {
+  zoomed = !zoomed;
+  document.documentElement.style.zoom = zoomed ? "1.15" : "";
+  $("zoom").textContent = zoomed ? "缩小" : "放大";
+  $("zoom").classList.toggle("on", zoomed);
 };
 
 $("onlykey").onclick = () => {
