@@ -49,7 +49,7 @@ INDEX = ROOT / "web" / "index.html"
 
 # 前后端版本号：前端每次刷新都会拿最新的 HTML，但后端是启动时的那个进程。
 # 两边对不上时前端会提示"需要重启"，避免出现"点了没反应/接口 404"这种哑谜。
-API_VERSION = 4
+API_VERSION = 5
 
 DEMO_TASK = (
     "重构 legacy/shop.py，让 tests/ 里的 10 个测试全部通过。"
@@ -189,6 +189,22 @@ def runs_list() -> dict:
     return {"items": items[:60], "count": len(items), "total": total, "dir": str(RUNS)}
 
 
+def load_trace(name: str, limit: int = 1500) -> dict:
+    """读一份历史轨迹，给前端回放用。"""
+    if not name or "/" in name or "\\" in name or name.startswith("."):
+        return {"ok": False, "message": "[错误] 文件名不合法", "events": []}
+    p = (RUNS / name).resolve()
+    if RUNS.resolve() not in p.parents or not p.is_file():
+        return {"ok": False, "message": f"[错误] 找不到轨迹：{name}", "events": []}
+    try:
+        from miniagent.trace import load_events
+
+        events = load_events(p)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "message": f"[错误] 解析失败：{e}", "events": []}
+    return {"ok": True, "events": events[-limit:], "total": len(events), "name": name}
+
+
 def delete_run(name: str) -> dict:
     """删掉一个历史文件。只允许删 runs/ 下的直接子文件，防止路径穿越。"""
     if not name or "/" in name or "\\" in name or name.startswith("."):
@@ -260,6 +276,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(snapshot())
         elif path == "/api/runs":
             self._json(runs_list())
+        elif path == "/api/trace":
+            self._json(load_trace((query.get("name", [""])[0] or "").strip()))
         elif path == "/api/delete":
             self._json(delete_run((query.get("name", [""])[0] or "").strip()))
         elif path == "/api/clear-runs":
