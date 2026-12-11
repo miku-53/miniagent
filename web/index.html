@@ -71,6 +71,9 @@
   .ev code{font-family:Consolas,monospace;font-size:11.5px;color:var(--blue);
            word-break:break-all}
   .ev .act{color:var(--text);font-weight:600;font-size:12.5px}
+  .tname{font-family:Consolas,monospace;font-size:10px;color:var(--dim);
+         background:var(--panel2);border:1px solid var(--line);border-radius:4px;
+         padding:1px 5px;margin-left:6px}
   .ev.summary{border-left:3px solid var(--green);background:#0f2419;color:var(--text)}
   .ev.summary b{color:var(--green)}
   .ev .res{color:var(--dim);font-family:Consolas,monospace;font-size:11px;
@@ -124,12 +127,14 @@
       <div class="tab on" data-tab="diff">代码 Diff</div>
       <div class="tab" data-tab="files">文件</div>
       <div class="tab" data-tab="log">提交记录</div>
+      <div class="tab" data-tab="runs">历史</div>
     </div>
     <div class="scroll">
       <pre id="diff">(加载中…)</pre>
       <div id="files" style="display:none"></div>
       <div id="fileview" style="display:none"></div>
       <pre id="glog" style="display:none"></pre>
+      <div id="runs" style="display:none"></div>
     </div>
   </section>
 
@@ -168,8 +173,9 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 const COLORS = {"tech_lead":"#e6e9ef","worker:refactorer":"#5b9dff",
                 "worker:reviewer":"#ffc857","worker:tester":"#3ddc97","assistant":"#e6e9ef"};
-let running = false, nStep = 0, nTool = 0, tok = 0, tStart = 0, timer = null, onlyKey = false;
-let testBefore = "—";
+let running = false, nStep = 0, nTool = 0, tok = 0, tStart = 0, timer = null;
+let onlyKey = true;          // 默认只看关键步骤，思考行折起来，界面不刷屏
+let testBefore = "—", beforeCounts = null;
 const pending = {};   // agent -> [执行中的卡片]，工具跑完时原地替换，不刷屏也不丢顺序
 
 /* ---------- 左侧面板 ---------- */
@@ -220,9 +226,42 @@ async function openFile(p){
     show(`<div class="f-head"><a id="fback">← 返回文件列表</a></div><pre>读取失败：${esc(e)}</pre>`);
   }
 }
-function setTests(summary){
-  const m = summary.match(/(\d+) 通过 \/ (\d+) 失败/);
-  $("tests").textContent = m ? `${m[1]} 通过 / ${m[2]} 失败` : summary.slice(0,60);
+/* 历史记录 / 存储管理 */
+async function renderRuns(){
+  try{
+    const r = await (await fetch("/api/runs")).json();
+    if (!r.items.length) { $("runs").innerHTML = '<div class="f-item">(还没有历史记录)</div>'; return; }
+    const rows = r.items.map(it =>
+      `<div class="f-item"><span class="dim">${esc(it.time)}</span> <b>${esc(it.name)}</b>
+       <span class="dim">${(it.size/1024).toFixed(1)} KB</span>
+       <a class="del" data-name="${esc(it.name)}">删除</a></div>`).join("");
+    $("runs").innerHTML =
+      `<div class="f-head"><span>共 ${r.count} 个文件 · ${(r.total/1048576).toFixed(2)} MB</span>
+         <a id="clearall">全部清空</a></div>` + rows;
+    $("runs").querySelectorAll(".del").forEach(a => a.onclick = async () => {
+      await fetch("/api/delete?name=" + encodeURIComponent(a.dataset.name));
+      renderRuns();
+    });
+    $("clearall").onclick = async () => {
+      if (!confirm("确定清空全部历史记录？（只删 runs/ 里的轨迹和报告，不影响代码）")) return;
+      await fetch("/api/clear-runs");
+      renderRuns();
+    };
+  }catch(e){ $("runs").innerHTML = '<div class="f-item">读取失败：' + esc(String(e)) + '</div>'; }
+}
+
+/* 测试通过率：主验收（甲方 tests/）和自动测试分开显示，避免"分母变了"。 */
+function setTests(counts, summary){
+  if (counts && counts.tests) {
+    const t = counts.tests;
+    let s = `主验收 ${t.passed}/${t.total}`;
+    if (counts.tests_auto) s += `　自动测试 ${counts.tests_auto.passed}/${counts.tests_auto.total}`;
+    $("tests").textContent = s;
+    $("tests").className = t.failed === 0 ? "pass" : "fail";
+    return;
+  }
+  const m = String(summary || "").match(/(\d+) 通过 \/ (\d+) 失败/);
+  $("tests").textContent = m ? `${m[1]} 通过 / ${m[2]} 失败` : "—";
   $("tests").className = (m && m[2] === "0") ? "pass" : "fail";
 }
 
@@ -230,7 +269,7 @@ function applyState(s){
   if(!s) return;
   if (typeof s.diff === "string") renderDiff(s.diff);
   if (s.files) renderFiles(s.files, s.source);
-  if (s.tests) setTests(s.tests);
+  if (s.tests || s.counts) setTests(s.counts, s.tests);
   if (typeof s.log === "string") $("glog").textContent = s.log;
   if (s.source) $("srcpath").textContent = s.source;
   $("btndemo").style.display = s.is_demo ? "none" : "inline";
@@ -320,6 +359,7 @@ function handle(d){
     case "tool_start": {
       const card = addEvent(
         `${who(d.agent)}<span class="act">${esc(describeTool(d.name, d.args))}</span>
+         <code class="tname">${esc(d.name)}</code>
          <span class="meta">执行中…</span>`, "running");
       (pending[d.agent] = pending[d.agent] || []).push(card);
       break;
@@ -329,6 +369,7 @@ function handle(d){
       const argsTxt = rawArgs(d.name, d.args);
       const html =
         `${who(d.agent)}<span class="act">${esc(describeTool(d.name, d.args))}</span>
+         <code class="tname">${esc(d.name)}</code>
          <span class="meta">${d.ms}ms${argsTxt ? " · " + esc(argsTxt) : ""}</span>
          <div class="res">${esc(String(d.result).replace(/\n/g," ⏎ ")).slice(0,200)}</div>`;
       const q = pending[d.agent] || [];
@@ -385,14 +426,25 @@ async function finish(){
   document.querySelector('[data-tab="diff"]').click();
 
   const changed = s && s.diff ? (s.diff.match(/^diff --git/gm) || []).length : 0;
+  const after = s ? s.counts : null;
+  const fmt = c => (c && c.tests) ? `${c.tests.passed}/${c.tests.total}` : "—";
+  const auto = (after && after.tests_auto)
+    ? `　另加 Agent 自写测试 ${after.tests_auto.passed}/${after.tests_auto.total}` : "";
   addEvent(
-    `本次完成：测试 <b>${esc(testBefore)}</b> → <b>${esc($("tests").textContent)}</b> · ` +
+    `本次完成：主验收 <b>${esc(fmt(beforeCounts))} → ${esc(fmt(after))}</b>${auto} · ` +
     `用时 ${secs} 秒 · 花费 ${$("cost").textContent} 元 · 改动 ${changed} 个文件`, "summary");
 }
 
 /* ---------- 执行 ---------- */
-function run(){
+function run(){ if(!running) startRun(); }
+
+async function startRun(){
   if(running) return;
+
+  // 先抓一次"跑之前"的基线，结束时好对比（4/10 → 10/10）
+  try { beforeCounts = (await (await fetch("/api/state")).json()).counts; }
+  catch(e) { beforeCounts = null; }
+
   running = true;
   $("run").disabled = true;
   $("stop").style.display = "inline-block";
@@ -510,10 +562,13 @@ document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
   $("diff").style.display     = k === "diff"  ? "block" : "none";
   $("files").style.display    = k === "files" ? "block" : "none";
   $("glog").style.display     = k === "log"   ? "block" : "none";
+  $("runs").style.display     = k === "runs"  ? "block" : "none";
   $("fileview").style.display = "none";
+  if (k === "runs") renderRuns();
 });
 
 loadState();
+$("onlykey").classList.add("on");   // 默认只看关键步骤
 
 /* 支持 ?autorun=1&task=... 自动开跑（录屏和自动化截图用） */
 const _q = new URLSearchParams(location.search);

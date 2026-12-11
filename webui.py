@@ -17,13 +17,14 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from miniagent.agents import build_tech_lead
-from miniagent.config import get_config
+from miniagent.config import RUNS, get_config
 from miniagent.llm import make_llm
 from miniagent.repoutil import (
     DEMO_DIR,
@@ -38,6 +39,7 @@ from miniagent.repoutil import (
     repo_path,
     reset_repo,
     run_tests,
+    test_counts,
     use_project,
 )
 from miniagent.trace import Trace
@@ -123,6 +125,7 @@ def snapshot() -> dict:
     _, log = git("log", "--oneline", "--no-color", "-8")
     return {
         "tests": run_tests(detail=False),
+        "counts": test_counts(),
         "diff": diff[:20000],
         "log": log.strip() or "(还没有提交)",
         "files": list_repo_files(),
@@ -132,6 +135,47 @@ def snapshot() -> dict:
         "default_task": default_task(),
         "dirty": bool(diff.strip()),
     }
+
+
+def runs_list() -> dict:
+    """runs/ 目录里的历史记录（轨迹 + 评测报告），给"存储管理"用。"""
+    items = []
+    total = 0
+    RUNS.mkdir(parents=True, exist_ok=True)
+    for p in RUNS.glob("*"):
+        if not p.is_file():
+            continue
+        st = p.stat()
+        total += st.st_size
+        items.append({
+            "name": p.name,
+            "size": st.st_size,
+            "time": time.strftime("%m-%d %H:%M", time.localtime(st.st_mtime)),
+        })
+    items.sort(key=lambda x: x["time"], reverse=True)
+    return {"items": items[:60], "count": len(items), "total": total, "dir": str(RUNS)}
+
+
+def delete_run(name: str) -> dict:
+    """删掉一个历史文件。只允许删 runs/ 下的直接子文件，防止路径穿越。"""
+    if not name or "/" in name or "\\" in name or name.startswith("."):
+        return {"ok": False, "message": "[错误] 文件名不合法"}
+    p = (RUNS / name).resolve()
+    if RUNS.resolve() not in p.parents:
+        return {"ok": False, "message": "[错误] 只能删 runs 目录里的文件"}
+    if not p.is_file():
+        return {"ok": False, "message": f"[错误] 文件不存在：{name}"}
+    p.unlink()
+    return {"ok": True, "message": f"已删除 {name}"}
+
+
+def clear_runs() -> dict:
+    n = 0
+    for p in RUNS.glob("*"):
+        if p.is_file():
+            p.unlink()
+            n += 1
+    return {"ok": True, "message": f"已清空 {n} 个历史文件"}
 
 
 class QuietServer(ThreadingHTTPServer):
@@ -181,6 +225,12 @@ class Handler(BaseHTTPRequestHandler):
                 clear_source()
             reset_repo()
             self._json(snapshot())
+        elif path == "/api/runs":
+            self._json(runs_list())
+        elif path == "/api/delete":
+            self._json(delete_run((query.get("name", [""])[0] or "").strip()))
+        elif path == "/api/clear-runs":
+            self._json(clear_runs())
         elif path == "/api/export":
             target = (query.get("path", [""])[0] or "").strip()
             if not target:

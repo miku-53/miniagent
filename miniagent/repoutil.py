@@ -235,6 +235,23 @@ def _discover(start: str, extra: list[str], timeout: int) -> tuple[str, int, lis
     return out, total, failed
 
 
+def test_counts(timeout: int = 60) -> dict:
+    """分开统计「甲方给的 tests/」和「Agent 自己写的 tests_auto/」。
+
+    为什么要分开：两者混在一起算，会出现"4 通过 / 6 失败 → 20 通过 / 0 失败"
+    这种看不出进步的数字——分母变了，没法比。
+    """
+    out: dict = {}
+    for d in TEST_DIRS:
+        if not (REPO / d).is_dir():
+            continue
+        _o, n, bad = _discover(d, ["-t", "."], timeout)
+        if n == 0:
+            _o, n, bad = _discover(d, [], timeout)
+        out[d] = {"total": n, "failed": len(bad), "passed": max(0, n - len(bad))}
+    return out
+
+
 def run_tests(timeout: int = 60, detail: bool = True) -> str:
     """跑仓库里的单元测试：tests/（甲方给的）和 tests_auto/（Agent 自己写的）都会跑。
 
