@@ -25,6 +25,17 @@
   #stale{background:#3a1f1f;border-bottom:1px solid #5b2b2b;color:#ffb4b4;
          padding:7px 16px;font-size:12px;flex:0 0 auto}
   #stale code{color:#ffd9d9;font-family:Consolas,monospace}
+  #help{position:fixed;inset:0;background:rgba(0,0,0,.65);display:none;
+        align-items:center;justify-content:center;z-index:50}
+  .help-box{width:min(920px,92vw);height:min(82vh,780px);background:var(--panel);
+            border:1px solid var(--line);border-radius:10px;display:flex;
+            flex-direction:column;overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.5)}
+  .help-head{display:flex;justify-content:space-between;align-items:center;
+             padding:10px 16px;border-bottom:1px solid var(--line);font-size:13px}
+  .help-head a{color:var(--blue);cursor:pointer;font-size:12px}
+  #helptext{flex:1;overflow:auto;margin:0;padding:14px 20px;color:#c8d0dc;
+            font-family:Consolas,"Microsoft YaHei",monospace;font-size:12px;
+            line-height:1.75;white-space:pre-wrap;word-break:break-word}
   .logo{font-weight:700;font-size:15px;letter-spacing:.5px}
   .logo span{color:var(--blue)}
   .badge{font-size:11px;color:var(--dim);border:1px solid var(--line);
@@ -141,10 +152,18 @@
 <div class="srcbar">
   <span>当前项目（副本）：</span><code id="srcpath">—</code>
   <span class="sp"></span>
+  <a id="helpbtn" title="打开使用手册">帮助</a>
   <a id="zoom" title="演示时把界面放大一点">放大</a>
   <a id="btnuse" title="选一个文件夹，会复制一份到 workspace/repo，Agent 只改副本">浏览文件夹并导入…</a>
   <a id="btnexport" title="选一个目录，会在里面新建 xxx_fixed 文件夹放改好的代码（原项目不受影响）">导出改动…</a>
   <a id="btndemo" style="display:none">回到内置 demo</a>
+</div>
+
+<div id="help" style="display:none">
+  <div class="help-box">
+    <div class="help-head"><b>使用手册</b><a id="helpclose">关闭</a></div>
+    <pre id="helptext">加载中…</pre>
+  </div>
 </div>
 
 <div id="stale" style="display:none">
@@ -364,7 +383,7 @@ function setTests(counts, summary){
   $("tests").className = (m && m[2] === "0") ? "pass" : "fail";
 }
 
-const EXPECTED_API = 7;      // 和后端 webui.API_VERSION 对应；对不上说明要重启服务
+const EXPECTED_API = 8;      // 和后端 webui.API_VERSION 对应；对不上说明要重启服务
 
 function applyState(s){
   if(!s) return;
@@ -672,6 +691,19 @@ $("log").addEventListener("click", e => {
   if (chip) { $("task").value = chip.dataset.task || ""; $("task").focus(); }
 });
 
+/* 帮助：直接把根目录的《使用手册.md》展示出来，只有一份来源 */
+async function openHelp(){
+  $("help").style.display = "flex";
+  $("helptext").textContent = "加载中…";
+  try{
+    const r = await (await fetch("/api/help")).json();
+    $("helptext").textContent = r.text || "（空）";
+  }catch(e){ $("helptext").textContent = "加载失败：" + e; }
+}
+$("helpbtn").onclick = openHelp;
+$("helpclose").onclick = () => { $("help").style.display = "none"; };
+$("help").onclick = (e) => { if (e.target.id === "help") $("help").style.display = "none"; };
+
 /* 演示用的放大 */
 let zoomed = false;
 $("zoom").onclick = () => {
@@ -802,6 +834,7 @@ if (_q.get("tab")) setTimeout(() => {
   const t = document.querySelector(`.tab[data-tab="${_q.get("tab")}"]`);
   if (t) t.click();
 }, 500);
+if (_q.get("help") === "1") setTimeout(openHelp, 500);
 </script>
 </body>
 </html>

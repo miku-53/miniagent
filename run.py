@@ -471,7 +471,7 @@ def main() -> int:
             "  python run.py ask \"把 shop.py 改到测试全过\"\n"
             "  python run.py --mock demo           免费跑流程，不调用真模型\n"
             "  python run.py reset                 仓库恢复成 4 通过 / 6 失败\n"
-            "\n完整操作说明看 docs/操作手册.md"
+            "\n完整操作说明看 使用手册.md"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
