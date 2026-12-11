@@ -49,7 +49,7 @@ INDEX = ROOT / "web" / "index.html"
 
 # 前后端版本号：前端每次刷新都会拿最新的 HTML，但后端是启动时的那个进程。
 # 两边对不上时前端会提示"需要重启"，避免出现"点了没反应/接口 404"这种哑谜。
-API_VERSION = 5
+API_VERSION = 6
 
 DEMO_TASK = (
     "重构 legacy/shop.py，让 tests/ 里的 10 个测试全部通过。"
