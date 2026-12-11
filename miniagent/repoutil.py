@@ -20,6 +20,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from .config import WORKSPACE
@@ -27,6 +28,8 @@ from .config import WORKSPACE
 DEMO_DIR = WORKSPACE.parent / "demo"
 REPO = WORKSPACE / "repo"
 SOURCE_FILE = WORKSPACE / ".source"     # 记住当前用的是哪个种子目录
+ARCHIVE_DIR = WORKSPACE / "archive"     # 每次重置前，旧副本整份搬到这里
+MAX_ARCHIVES = 5                        # 最多留 5 份，更早的自动清掉
 
 SKIP_DIRS = {".git", "__pycache__", ".pytest_cache"}
 
@@ -173,6 +176,60 @@ def _ensure_git_identity() -> None:
         git("config", "user.name", "miniagent")
 
 
+def archive_repo() -> str | None:
+    """重置之前把当前副本整份搬到 workspace/archive/。
+
+    这样"重置"也不会销毁历史：想回看之前那几轮提交，去 archive 里翻。
+    最多留 MAX_ARCHIVES 份，更早的自动删掉，避免无限长。
+    """
+    if not REPO.exists() or not (REPO / ".git").exists():
+        return None
+    try:
+        ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
+        name = current_source().name or "repo"
+        dst = ARCHIVE_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}-{name}"
+        n = 2
+        while dst.exists():
+            dst = ARCHIVE_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}-{name}-{n}"
+            n += 1
+        shutil.move(str(REPO), str(dst))
+        keep = sorted((p for p in ARCHIVE_DIR.iterdir() if p.is_dir()),
+                      key=lambda p: p.name, reverse=True)
+        for old in keep[MAX_ARCHIVES:]:
+            shutil.rmtree(old, onerror=_force_remove)
+        return str(dst)
+    except Exception:  # noqa: BLE001 归档失败不能挡住重置本身
+        return None
+
+
+def list_archives() -> list[dict]:
+    """归档列表（给网页「历史」标签展示）。"""
+    out = []
+    if not ARCHIVE_DIR.exists():
+        return out
+    for p in sorted((x for x in ARCHIVE_DIR.iterdir() if x.is_dir()),
+                    key=lambda x: x.name, reverse=True):
+        size = 0
+        for f in p.rglob("*"):
+            try:
+                if f.is_file():
+                    size += f.stat().st_size
+            except OSError:
+                pass
+        out.append({"name": p.name, "size": size, "path": str(p)})
+    return out
+
+
+def delete_archive(name: str) -> str:
+    if not name or "/" in name or "\\" in name or name.startswith("."):
+        return "[错误] 名称不合法"
+    p = (ARCHIVE_DIR / name).resolve()
+    if ARCHIVE_DIR.resolve() not in p.parents or not p.is_dir():
+        return f"[错误] 找不到归档：{name}"
+    shutil.rmtree(p, onerror=_force_remove)
+    return f"已删除归档 {name}"
+
+
 def reset_repo(source: Path | None = None) -> str:
     """把种子目录复制成一份新的工作仓库，并做一次初始提交。
 
@@ -181,6 +238,7 @@ def reset_repo(source: Path | None = None) -> str:
     src = Path(source) if source else current_source()
     if not src.is_dir():
         src = DEMO_DIR
+    archived = archive_repo()          # 先把旧副本收好，再重建
     if REPO.exists():
         shutil.rmtree(REPO, onerror=_force_remove)
     shutil.copytree(src, REPO, ignore=_COPY_IGNORE)
@@ -194,7 +252,8 @@ def reset_repo(source: Path | None = None) -> str:
     code, out = git("commit", "-q", "-m", f"初始提交：{src.name}")
     if code != 0:
         return f"仓库初始化失败：{out}"
-    return f"仓库已重置：{REPO}（来源：{src}）"
+    tail = f"\n（上一个副本已归档到 {archived}）" if archived else ""
+    return f"仓库已重置：{REPO}（来源：{src}）{tail}"
 
 
 def ensure_repo() -> str:

@@ -27,14 +27,17 @@ from miniagent.agents import build_tech_lead
 from miniagent.config import RUNS, get_config
 from miniagent.llm import make_llm
 from miniagent.repoutil import (
+    ARCHIVE_DIR,
     DEMO_DIR,
     REPO,
     child_env,
     clear_source,
     current_source,
+    delete_archive,
     ensure_repo,
     export_project,
     git,
+    list_archives,
     list_repo_files,
     repo_path,
     reset_repo,
@@ -49,7 +52,7 @@ INDEX = ROOT / "web" / "index.html"
 
 # 前后端版本号：前端每次刷新都会拿最新的 HTML，但后端是启动时的那个进程。
 # 两边对不上时前端会提示"需要重启"，避免出现"点了没反应/接口 404"这种哑谜。
-API_VERSION = 8
+API_VERSION = 9
 
 # 提交 hash -> 那一次运行的轨迹文件名。存在 runs/.commits.json 里，
 # 这样「提交记录」里每个提交都能点开回放对应的过程。
@@ -390,6 +393,11 @@ class Handler(BaseHTTPRequestHandler):
             self._json(commits_list())
         elif path == "/api/commit-diff":
             self._json(commit_diff((query.get("hash", [""])[0] or "").strip()))
+        elif path == "/api/archives":
+            self._json({"items": list_archives(), "dir": str(ARCHIVE_DIR)})
+        elif path == "/api/delete-archive":
+            name = (query.get("name", [""])[0] or "").strip()
+            self._json({"ok": True, "message": delete_archive(name)})
         elif path == "/api/runs":
             self._json(runs_list())
         elif path == "/api/trace":

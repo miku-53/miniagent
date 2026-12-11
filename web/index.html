@@ -343,23 +343,41 @@ async function replayRun(name){
 /* 历史记录 / 存储管理 */
 async function renderRuns(){
   try{
-    const r = await (await fetch("/api/runs")).json();
-    if (!r.items.length) { $("runs").innerHTML = '<div class="f-item">(还没有历史记录)</div>'; return; }
+    const [r, a] = await Promise.all([
+      (await fetch("/api/runs")).json(),
+      (await fetch("/api/archives")).json(),
+    ]);
     const rows = r.items.map(it =>
       `<div class="f-item"><span class="dim">${esc(it.time)}</span> <b>${esc(it.name)}</b>
        <span class="dim">${(it.size/1024).toFixed(1)} KB</span>
        <a class="view" data-name="${esc(it.name)}">查看</a>
-       <a class="del" data-name="${esc(it.name)}">删除</a></div>`).join("");
+       <a class="del" data-name="${esc(it.name)}">删除</a></div>`).join("")
+      || '<div class="f-item dim">(还没有运行记录)</div>';
+
+    const arches = (a.items || []).map(it =>
+      `<div class="f-item"><b>${esc(it.name)}</b>
+       <span class="dim">${(it.size/1048576).toFixed(2)} MB</span>
+       <a class="delarch" data-name="${esc(it.name)}">删除</a></div>`).join("")
+      || '<div class="f-item dim">(还没有归档)</div>';
+
     $("runs").innerHTML =
-      `<div class="f-head"><span>每次运行的轨迹文件（runs/ 目录）· 共 ${r.count} 个 · ${(r.total/1048576).toFixed(2)} MB · 删了不影响代码</span>
+      `<div class="f-head"><span>副本归档 · 每次「重置仓库」前旧副本会整份搬到这里，最多留 5 份 · 现有 ${(a.items || []).length} 份</span></div>` +
+      arches +
+      `<div class="f-head" style="margin-top:10px"><span>运行轨迹（runs/）· 共 ${r.count} 个 · ${(r.total/1048576).toFixed(2)} MB · 删了不影响代码</span>
          <a id="clearall">全部清空</a></div>` + rows;
-    $("runs").querySelectorAll(".view").forEach(a => a.onclick = () => replayRun(a.dataset.name));
-    $("runs").querySelectorAll(".del").forEach(a => a.onclick = async () => {
-      await fetch("/api/delete?name=" + encodeURIComponent(a.dataset.name));
+
+    $("runs").querySelectorAll(".view").forEach(a2 => a2.onclick = () => replayRun(a2.dataset.name));
+    $("runs").querySelectorAll(".del").forEach(a2 => a2.onclick = async () => {
+      await fetch("/api/delete?name=" + encodeURIComponent(a2.dataset.name));
+      renderRuns();
+    });
+    $("runs").querySelectorAll(".delarch").forEach(a2 => a2.onclick = async () => {
+      if (!confirm("删除归档「" + a2.dataset.name + "」？里面的提交记录会一起消失。")) return;
+      await fetch("/api/delete-archive?name=" + encodeURIComponent(a2.dataset.name));
       renderRuns();
     });
     $("clearall").onclick = async () => {
-      if (!confirm("确定清空全部历史记录？（只删 runs/ 里的轨迹和报告，不影响代码）")) return;
+      if (!confirm("确定清空全部运行轨迹？（只删 runs/ 里的日志，不影响代码和归档）")) return;
       await fetch("/api/clear-runs");
       renderRuns();
     };
@@ -379,11 +397,16 @@ function setTests(counts, summary){
     return;
   }
   const m = String(summary || "").match(/(\d+) 通过 \/ (\d+) 失败/);
-  $("tests").textContent = m ? `${m[1]} 通过 / ${m[2]} 失败` : "—";
-  $("tests").className = (m && m[2] === "0") ? "pass" : "fail";
+  if (m) {
+    $("tests").textContent = `${m[1]} 通过 / ${m[2]} 失败`;
+    $("tests").className = m[2] === "0" ? "pass" : "fail";
+  } else {
+    $("tests").textContent = /没找到测试/.test(String(summary || "")) ? "无测试" : "—";
+    $("tests").className = "";
+  }
 }
 
-const EXPECTED_API = 8;      // 和后端 webui.API_VERSION 对应；对不上说明要重启服务
+const EXPECTED_API = 9;      // 和后端 webui.API_VERSION 对应；对不上说明要重启服务
 
 function applyState(s){
   if(!s) return;
@@ -801,7 +824,9 @@ $("btnexport").onclick = async () => {
 };
 $("reset").onclick = async () => {
   if(running) { alert("先等它跑完，或者点「停止」。"); return; }
-  if(!confirm("重置会把工作副本恢复成初始状态，\n当前的改动和这次的提交记录都会清掉。\n\n（不影响你的原项目，也不删 runs/ 里的历史）\n\n继续吗？")) return;
+  if(!confirm("重置会把工作副本恢复成初始状态，\n这次的提交记录会从「提交记录」里消失。\n\n" +
+              "但旧副本会自动归档（最多留 5 份），在「历史」标签最下面能找回。\n" +
+              "不影响你的原项目，也不删运行轨迹。\n\n继续吗？")) return;
   $("status").textContent = "重置中…";
   await fetch("/api/reset");
   await loadState();
