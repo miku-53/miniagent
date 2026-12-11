@@ -244,12 +244,3 @@ def load_skill(name: str) -> str:
         return f"[错误] 没有技能 {name}，可用：{available}"
     desc, body = _parse_skill(p)
     return f"# 技能：{name}\n说明：{desc}\n\n{body}"
-
-
-# ---------------------------------------------------------------------------
-def describe(names: list[str] | None = None) -> str:
-    items = [TOOLS[n] for n in (names or TOOLS)]
-    return "\n".join(
-        f"- {t.name}({', '.join(t.parameters.get('properties', {}))}) [{t.source}]"
-        for t in items
-    )

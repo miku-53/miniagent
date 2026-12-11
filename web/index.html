@@ -25,6 +25,10 @@
   button{background:var(--blue);border:0;color:#06101f;font-weight:700;padding:7px 14px;
          border-radius:7px;cursor:pointer;font-size:12px}
   button.ghost{background:transparent;border:1px solid var(--line);color:var(--dim);font-weight:400}
+  button.ghost.on{border-color:var(--blue);color:var(--blue)}
+  button.danger{background:var(--red);color:#2a0505}
+  .copylink{color:var(--blue);cursor:pointer;font-size:11px}
+  .copylink:hover{text-decoration:underline}
   button:disabled{opacity:.45;cursor:not-allowed}
   main{flex:1;display:flex;min-height:0}
   .pane{display:flex;flex-direction:column;min-width:0}
@@ -91,6 +95,8 @@
   <div class="badge" id="model">—</div>
   <input id="task" placeholder="输入需求，回车执行（留空则用默认任务：把 shop.py 重构到测试全过）">
   <button id="run">开始重构</button>
+  <button id="stop" class="danger" style="display:none">停止</button>
+  <button class="ghost" id="onlykey" title="隐藏「思考」行，只留工具调用和结果">只看关键步骤</button>
   <button class="ghost" id="reset">重置仓库</button>
 </header>
 
@@ -143,12 +149,17 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 const COLORS = {"tech_lead":"#e6e9ef","worker:refactorer":"#5b9dff",
                 "worker:reviewer":"#ffc857","worker:tester":"#3ddc97","assistant":"#e6e9ef"};
-let running = false, nStep = 0, nTool = 0, tok = 0, tStart = 0, timer = null;
+let running = false, nStep = 0, nTool = 0, tok = 0, tStart = 0, timer = null, onlyKey = false;
 const pending = {};   // agent -> [执行中的卡片]，工具跑完时原地替换，不刷屏也不丢顺序
 
 /* ---------- 左侧面板 ---------- */
 function renderDiff(text){
-  if(!text || !text.trim()){ $("diff").textContent = "(工作区干净，没有未提交的改动)"; return; }
+  if(!text || !text.trim()){
+    $("diff").innerHTML = '<span class="d-meta">(当前没有未提交的改动)\n\n' +
+      '· Agent 还没开始改 —— 点右上角「开始重构」\n' +
+      '· 或者改动已经提交了 —— 去「提交记录」标签看 git log</span>';
+    return;
+  }
   $("diff").innerHTML = text.split("\n").map(l=>{
     let cls = "";
     if(l.startsWith("+++")||l.startsWith("---")||l.startsWith("diff ")||l.startsWith("index "))
@@ -205,6 +216,7 @@ function addEvent(html, cls){
   const div = document.createElement("div");
   div.className = "ev " + (cls||"");
   div.innerHTML = html;
+  if (onlyKey && (cls||"").includes("think")) div.style.display = "none";
   $("log").appendChild(div);
   const sc = div.parentElement;
   sc.scrollTop = sc.scrollHeight;
@@ -257,9 +269,20 @@ function handle(d){
       }
       break;
     }
-    case "answer":
-      addEvent(`${who("tech_lead")}最终结论<div class="body">${esc(d.text)}</div>`, "answer");
+    case "answer": {
+      const card = addEvent(
+        `<div style="display:flex;justify-content:space-between;align-items:center">
+           <span>${who("tech_lead")}最终结论</span>
+           <a class="copylink">复制</a>
+         </div><div class="body">${esc(d.text)}</div>`, "answer");
+      card.querySelector(".copylink").onclick = () => {
+        const link = card.querySelector(".copylink");
+        navigator.clipboard.writeText(d.text)
+          .then(() => { link.textContent = "已复制"; })
+          .catch(() => { link.textContent = "复制失败，手动选中吧"; });
+      };
       break;
+    }
     case "diff":
       renderDiff(d.diff);
       $("glog").textContent = d.log || "";
@@ -280,6 +303,8 @@ function finish(){
   running = false;
   clearInterval(timer);
   $("run").disabled = false;
+  $("stop").style.display = "none";
+  $("reset").disabled = false;
   $("status").textContent = "完成";
   $("dot").classList.remove("live");
   loadState();
@@ -291,6 +316,10 @@ function run(){
   if(running) return;
   running = true;
   $("run").disabled = true;
+  $("stop").style.display = "inline-block";
+  $("stop").disabled = false;
+  $("stop").textContent = "停止";
+  $("reset").disabled = true;   // 跑的时候不许重置，否则仓库会在 Agent 脚下被删掉
   $("dot").classList.add("live");
   $("log").innerHTML = "";
   nStep = 0; nTool = 0; tok = 0;
@@ -313,6 +342,22 @@ function run(){
 /* ---------- 事件绑定 ---------- */
 $("run").onclick = run;
 $("task").addEventListener("keydown", e => { if(e.key === "Enter") run(); });
+
+$("stop").onclick = async () => {
+  if (!running) return;
+  $("stop").disabled = true;
+  $("stop").textContent = "停止中…";
+  $("status").textContent = "正在停止（当前这一步跑完就停）";
+  try { await fetch("/api/cancel"); } catch(e) { /* 忽略 */ }
+};
+
+$("onlykey").onclick = () => {
+  onlyKey = !onlyKey;
+  $("onlykey").classList.toggle("on", onlyKey);
+  document.querySelectorAll(".ev.think").forEach(el => {
+    el.style.display = onlyKey ? "none" : "";
+  });
+};
 $("reset").onclick = async () => {
   if(running) return;
   $("status").textContent = "重置中…";

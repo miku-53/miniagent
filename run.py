@@ -121,6 +121,9 @@ def show_banner(cfg, agent) -> None:
     print(f"  Agent  : {agent.name}，工具 {len(agent.tools)} 个，最多 {agent.max_steps} 步")
     print(f"  仓库   : {REPO}")
     print()
+    print("  第一次用先跑：python run.py check（验证配置，10 秒，不花钱）")
+    print("  完整演示：    python run.py demo     网页版：python run.py web")
+    print()
 
 
 # ---------------------------------------------------------------------------
@@ -130,7 +133,13 @@ def cmd_chat(args) -> int:
     cfg, agent, trace, mcp = build_runtime(args)
     try:
         show_banner(cfg, agent)
-        print("输入需求回车执行；/tools 看工具，/test 跑测试，/trace 看轨迹，/exit 退出\n")
+        print("输入需求回车执行；/tools 看工具，/test 跑测试，/trace 看轨迹，/exit 退出")
+        print()
+        print("  可以试试：")
+        print("    /test")
+        print("    看一下项目里有哪些文件")
+        print("    把 build_user_query 改成收到非整数就抛 ValueError")
+        print()
         while True:
             try:
                 line = input("你> ").strip()
@@ -393,7 +402,20 @@ def cmd_web(args) -> int:
 
 # ---------------------------------------------------------------------------
 def main() -> int:
-    p = argparse.ArgumentParser(description="miniagent 命令行")
+    p = argparse.ArgumentParser(
+        description="miniagent —— 代码重构 Agent（Tech Lead + Refactorer + Reviewer + Tester）",
+        epilog=(
+            "常用例子:\n"
+            "  python run.py check                 验证模型配置能不能用（10 秒，不花钱）\n"
+            "  python run.py demo                  完整演示：4/10 -> 10/10（约 2 分钟，约 0.3 元）\n"
+            "  python run.py web                   打开网页版（左边 diff，右边对话流）\n"
+            "  python run.py ask \"把 shop.py 改到测试全过\"\n"
+            "  python run.py --mock demo           免费跑流程，不调用真模型\n"
+            "  python run.py reset                 仓库恢复成 4 通过 / 6 失败\n"
+            "\n完整操作说明看 docs/操作手册.md"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     p.add_argument("--mock", action="store_true", help="强制离线模拟，不调用真实模型")
     p.add_argument("--simple", action="store_true", help="单 Agent 模式")
     p.add_argument("--no-mcp", action="store_true", help="不连接 MCP server")

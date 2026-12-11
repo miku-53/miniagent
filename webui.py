@@ -117,6 +117,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"path": rel, "content": content[:80000]})
             except Exception as e:  # noqa: BLE001
                 self._json({"path": rel, "content": f"[错误] {type(e).__name__}: {e}"})
+        elif path == "/api/cancel":
+            from miniagent.loop import STOP
+
+            STOP.set()
+            self._json({"ok": True})
         elif path == "/api/run":
             task = (query.get("task", [""])[0] or "").strip() or DEMO_TASK
             self._stream(task)

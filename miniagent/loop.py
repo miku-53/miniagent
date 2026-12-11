@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from typing import Callable
 
@@ -21,6 +22,10 @@ from .llm import LLMError
 from .tools import Tool
 
 EventHook = Callable[[str, dict], None]
+
+# 全局"停止"信号：前端点「停止」时置位，所有 Agent（含子 Agent）在下一步开始前退出。
+# 用全局变量而不是层层传参，是因为子 Agent 是递归构造出来的，参数要穿透好几层。
+STOP = threading.Event()
 
 
 class Agent:
@@ -50,6 +55,8 @@ class Agent:
 
     # -- 对外接口 ----------------------------------------------------------
     def run(self, task: str) -> str:
+        if self.depth == 0:          # 只有顶层 Agent 负责清空停止信号
+            STOP.clear()
         self.messages = [
             {"role": "system", "content": self.system_prompt},
             {"role": "user", "content": task},
@@ -58,6 +65,8 @@ class Agent:
         self._emit("start", {"agent": self.name, "task": task})
 
         for step in range(1, self.max_steps + 1):
+            if STOP.is_set():
+                return self._stopped()
             self._trim()
 
             # ① 问模型：这一步要干什么
@@ -90,6 +99,8 @@ class Agent:
 
             # ④ 否则挨个执行工具，把结果作为 observation 回填
             for call in calls:
+                if STOP.is_set():
+                    return self._stopped()
                 self._execute(call, step)
             self._guard_repeat()
 
@@ -101,6 +112,13 @@ class Agent:
         return text
 
     # -- 内部 --------------------------------------------------------------
+    def _stopped(self) -> str:
+        text = "[已手动停止] 用户点了停止按钮，本次运行中断。"
+        self._emit("final", {"agent": self.name, "text": text})
+        if self.trace:
+            self.trace.final(self.name, text)
+        return text
+
     def _execute(self, call: dict, step: int) -> None:
         name = call.get("name", "")
         args = call.get("arguments", {}) or {}
