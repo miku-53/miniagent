@@ -32,6 +32,7 @@ from miniagent.repoutil import (
     clear_source,
     current_source,
     ensure_repo,
+    export_project,
     git,
     list_repo_files,
     repo_path,
@@ -129,6 +130,7 @@ def snapshot() -> dict:
         "source": str(current_source()),
         "is_demo": current_source() == DEMO_DIR,
         "default_task": default_task(),
+        "dirty": bool(diff.strip()),
     }
 
 
@@ -179,6 +181,14 @@ class Handler(BaseHTTPRequestHandler):
                 clear_source()
             reset_repo()
             self._json(snapshot())
+        elif path == "/api/export":
+            target = (query.get("path", [""])[0] or "").strip()
+            if not target:
+                target = str(current_source()) + "_fixed"
+            data = snapshot()
+            msg = export_project(target)
+            data.update({"ok": not msg.startswith("[错误]"), "message": msg})
+            self._json(data)
         elif path == "/api/pick":
             self._json(pick_folder())
         elif path == "/api/use":
@@ -261,8 +271,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main(port: int = 8000) -> int:
-    # 每次启动都把工作仓库恢复成"4 通过 / 6 失败"，保证演示从同一个起点开始
-    print(reset_repo())
+    # 注意：这里**不重置**工作仓库。重启不该把用户改了半天的东西抹掉。
+    # 想从 4 通过 / 6 失败 重新开始，点页面上的「重置仓库」。
+    ensure_repo()
+    if git("status", "--porcelain")[1].strip():
+        print("[提示] 检测到上次未提交的改动，已保留。想从头开始请点页面上的「重置仓库」。")
+    else:
+        print(f"工作仓库就绪：{REPO}")
     try:
         _ensure_mcp()
     except Exception as e:  # noqa: BLE001

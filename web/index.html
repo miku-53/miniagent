@@ -111,6 +111,7 @@
   <span>当前项目（副本）：</span><code id="srcpath">—</code>
   <span class="sp"></span>
   <a id="btnuse" title="选一个文件夹，会复制一份到 workspace/repo，Agent 只改副本">浏览文件夹并导入…</a>
+  <a id="btnexport" title="把副本里改好的代码导出到一个目录（建议先导到新目录，确认后再覆盖原项目）">导出改动…</a>
   <a id="btndemo" style="display:none">回到内置 demo</a>
 </div>
 
@@ -143,7 +144,8 @@
         </ol>
         <p class="dim">跑的时候：右边是它每一步在干什么；左边 Diff 会从空变成红红绿绿的改动；
            底栏的「测试」数字会一路变化，<b>失败数变成 0</b> 就说明成功了。</p>
-        <p class="dim">一次几分钟 · 想重来点「重置仓库」 · 想换项目点上方的「导入我的项目…」</p>
+        <p class="dim">一次几分钟 · 想重来点「重置仓库」 · 换项目点上方的「浏览文件夹并导入…」</p>
+        <p class="dim">关掉服务再打开，改到一半的东西还在（存在 workspace/repo 里），不会丢。</p>
       </div>
     </div></div>
   </section>
@@ -420,6 +422,24 @@ $("btndemo").onclick = async () => {
     $("log").innerHTML = '<div class="ev sys">已切回内置 demo</div>';
   } catch(e) { /* 忽略 */ }
   $("status").textContent = "空闲";
+};
+
+/* 把副本里改好的代码导出到某个目录 */
+$("btnexport").onclick = async () => {
+  if (running) { alert("先等它跑完，或者点「停止」。"); return; }
+  const def = ($("srcpath").textContent || "output") + "_fixed";
+  const p = prompt("导出到哪个目录？\n建议先导到新的目录，确认没问题再覆盖你的原项目。", def);
+  if (!p) return;
+  $("status").textContent = "导出中…";
+  try {
+    const r = await (await fetch("/api/export?path=" + encodeURIComponent(p))).json();
+    applyState(r);
+    $("log").innerHTML = `<div class="ev ${r.ok ? "ok" : "bad"}">${esc(r.message)}</div>`;
+    $("status").textContent = r.ok ? "已导出" : "导出失败";
+  } catch(e) {
+    $("status").textContent = "导出失败";
+    $("log").innerHTML = `<div class="ev bad">${esc(String(e))}</div>`;
+  }
 };
 $("reset").onclick = async () => {
   if(running) return;
