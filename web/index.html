@@ -548,11 +548,12 @@ $("btnexport").onclick = async () => {
   }
 };
 $("reset").onclick = async () => {
-  if(running) return;
+  if(running) { alert("先等它跑完，或者点「停止」。"); return; }
+  if(!confirm("重置会把工作副本恢复成初始状态，\n当前的改动和这次的提交记录都会清掉。\n\n（不影响你的原项目，也不删 runs/ 里的历史）\n\n继续吗？")) return;
   $("status").textContent = "重置中…";
   await fetch("/api/reset");
   await loadState();
-  $("log").innerHTML = '<div class="ev sys">仓库已恢复初始状态（4 通过 / 6 失败）</div>';
+  $("log").innerHTML = '<div class="ev sys">仓库已恢复初始状态</div>';
   $("status").textContent = "空闲";
 };
 document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
