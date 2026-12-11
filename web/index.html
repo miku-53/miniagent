@@ -70,6 +70,9 @@
   .ev .meta{color:var(--dim);font-size:11px}
   .ev code{font-family:Consolas,monospace;font-size:11.5px;color:var(--blue);
            word-break:break-all}
+  .ev .act{color:var(--text);font-weight:600;font-size:12.5px}
+  .ev.summary{border-left:3px solid var(--green);background:#0f2419;color:var(--text)}
+  .ev.summary b{color:var(--green)}
   .ev .res{color:var(--dim);font-family:Consolas,monospace;font-size:11px;
            margin-top:4px;white-space:pre-wrap;word-break:break-all;max-height:76px;overflow:hidden}
   .ev.ok{border-left:3px solid var(--green)}
@@ -166,6 +169,7 @@ const esc = s => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>
 const COLORS = {"tech_lead":"#e6e9ef","worker:refactorer":"#5b9dff",
                 "worker:reviewer":"#ffc857","worker:tester":"#3ddc97","assistant":"#e6e9ef"};
 let running = false, nStep = 0, nTool = 0, tok = 0, tStart = 0, timer = null, onlyKey = false;
+let testBefore = "—";
 const pending = {};   // agent -> [执行中的卡片]，工具跑完时原地替换，不刷屏也不丢顺序
 
 /* ---------- 左侧面板 ---------- */
@@ -233,11 +237,52 @@ function applyState(s){
 }
 async function loadState(){
   try{
-    applyState(await (await fetch("/api/state")).json());
-  }catch(e){ $("diff").textContent = "加载失败：" + e; }
+    const s = await (await fetch("/api/state")).json();
+    applyState(s);
+    return s;
+  }catch(e){ $("diff").textContent = "加载失败：" + e; return null; }
 }
 
-/* ---------- 右侧事件流 ---------- */
+/* 把工具调用翻译成人话：界面上不显示 __raw__ JSON，只显示"改了什么" */
+const TOOL_CN = {
+  list_files:      () => "列出项目文件",
+  read_file:       a => `读 ${a.path || ""}`,
+  search_code:     a => `搜索代码 ${a.pattern || ""}`,
+  write_file:      a => `写入 ${a.path || ""}`,
+  replace_in_file: a => `修改 ${a.path || ""}`,
+  delete_file:     a => `删除 ${a.path || ""}`,
+  run_tests:       () => "跑单元测试",
+  run_checks:      () => "编译检查",
+  list_skills:     () => "查看技能清单",
+  load_skill:      a => `加载技能「${a.name || ""}」`,
+};
+const GIT_CN = {status:"查看 git 状态", diff:"查看代码改动", log:"查看提交记录", commit:"提交到 git"};
+const WORKER_CN = {refactorer:"重构工程师", reviewer:"代码审查员", tester:"测试工程师"};
+
+function describeTool(name, args){
+  args = args || {};
+  if (name === "delegate") {
+    const w = WORKER_CN[args.worker] || args.worker || "";
+    const t = String(args.task || "").replace(/\s+/g, " ").slice(0, 46);
+    return `委派给「${w}」：${t}${t.length >= 46 ? "…" : ""}`;
+  }
+  if (name && name.startsWith("mcp__git__")) {
+    const m = name.split("__")[2];
+    return GIT_CN[m] || ("git " + m);
+  }
+  const fn = TOOL_CN[name];
+  return fn ? fn(args) : name;
+}
+
+/* 工具名 + 参数压成一行小字，让人知道"具体动了哪个文件" */
+function rawArgs(name, args){
+  args = args || {};
+  if (name === "delegate") return "";
+  const parts = Object.entries(args)
+    .filter(([k]) => k !== "task")
+    .map(([k, v]) => `${k}=${String(v).replace(/\s+/g," ").slice(0,40)}`);
+  return parts.join(" ") .slice(0, 90);
+}
 function addEvent(html, cls){
   const div = document.createElement("div");
   div.className = "ev " + (cls||"");
@@ -274,17 +319,18 @@ function handle(d){
       break;
     case "tool_start": {
       const card = addEvent(
-        `${who(d.agent)}<code>${esc(d.name)}</code>
+        `${who(d.agent)}<span class="act">${esc(describeTool(d.name, d.args))}</span>
          <span class="meta">执行中…</span>`, "running");
       (pending[d.agent] = pending[d.agent] || []).push(card);
       break;
     }
     case "tool": {
       nTool++; $("tools").textContent = nTool;
+      const argsTxt = rawArgs(d.name, d.args);
       const html =
-        `${who(d.agent)}<code>${esc(d.name)}</code>
-         <span class="meta">${esc(JSON.stringify(d.args)).slice(0,110)} · ${d.ms}ms</span>
-         <div class="res">${esc(String(d.result).replace(/\n/g," ⏎ ")).slice(0,220)}</div>`;
+        `${who(d.agent)}<span class="act">${esc(describeTool(d.name, d.args))}</span>
+         <span class="meta">${d.ms}ms${argsTxt ? " · " + esc(argsTxt) : ""}</span>
+         <div class="res">${esc(String(d.result).replace(/\n/g," ⏎ ")).slice(0,200)}</div>`;
       const q = pending[d.agent] || [];
       const card = q.shift();
       if (card) {                       // 原地把"执行中"换成结果，顺序不乱
@@ -325,16 +371,23 @@ function handle(d){
   }
 }
 
-function finish(){
+async function finish(){
   running = false;
   clearInterval(timer);
   $("run").disabled = false;
   $("stop").style.display = "none";
   $("reset").disabled = false;
-  $("status").textContent = "完成";
   $("dot").classList.remove("live");
-  loadState();
+  const secs = Math.round((Date.now() - tStart) / 1000);
+  $("status").textContent = "完成";
+
+  const s = await loadState();
   document.querySelector('[data-tab="diff"]').click();
+
+  const changed = s && s.diff ? (s.diff.match(/^diff --git/gm) || []).length : 0;
+  addEvent(
+    `本次完成：测试 <b>${esc(testBefore)}</b> → <b>${esc($("tests").textContent)}</b> · ` +
+    `用时 ${secs} 秒 · 花费 ${$("cost").textContent} 元 · 改动 ${changed} 个文件`, "summary");
 }
 
 /* ---------- 执行 ---------- */
@@ -347,6 +400,7 @@ function run(){
   $("stop").textContent = "停止";
   $("reset").disabled = true;   // 跑的时候不许重置，否则仓库会在 Agent 脚下被删掉
   $("dot").classList.add("live");
+  testBefore = $("tests").textContent;
   $("log").innerHTML = "";
   nStep = 0; nTool = 0; tok = 0;
   for (const k in pending) delete pending[k];

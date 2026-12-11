@@ -70,11 +70,18 @@ class Agent:
             self._trim()
 
             # 快没步数了：提前提醒它收尾，别等到硬上限被斩断（那样什么都交代不了）
-            if self.max_steps - step + 1 == 2:
+            left = self.max_steps - step + 1
+            if left == 3:
                 self.messages.append({
                     "role": "user",
-                    "content": "注意：你只剩 2 步了。请立刻收尾——不要再委派新任务，"
-                               "把已有结论汇总成最终回答。",
+                    "content": "注意：只剩 3 步了。请开始收尾：不要再开新的子任务，"
+                               "先把正在做的这步做完，然后汇总结论。",
+                })
+            elif left == 1:
+                self.messages.append({
+                    "role": "user",
+                    "content": "这是最后一步。不要再调用任何工具，直接用中文给出最终总结："
+                               "做了什么改动、验证结果如何、还有什么没做完。",
                 })
 
             # ① 问模型：这一步要干什么
@@ -112,11 +119,36 @@ class Agent:
                 self._execute(call, step)
             self._guard_repeat()
 
-        # 跑满步数还没结束：明确告诉调用方"没做完"，而不是假装成功
+        # 跑满步数还没结束：再问一次，但这次**不给任何工具**，逼它做总结。
+        # 只返回一句"未完成"是最没用的——用户看到的是"跑了 5 分钟什么都没有"。
+        return self._forced_summary()
+
+    def _forced_summary(self) -> str:
+        """步数用尽后的兜底：禁用工具，让模型把已经做的事讲清楚。"""
+        self.messages.append({
+            "role": "user",
+            "content": "步数已经用完了。现在不要调用任何工具，直接用中文给用户一个最终总结：\n"
+                       "1) 做了哪些改动（哪几个文件）\n"
+                       "2) 验证结果如何（测试几比几）\n"
+                       "3) 还有什么没做完、建议下一步做什么\n"
+                       "不要道歉，不要把「未完成」当结论，说清楚现状就行。",
+        })
+        try:
+            self._trim()
+            resp = self.llm.chat(self.messages, [])     # 关键：tools 传空
+            text = (resp["content"] or "").strip()
+            if text:
+                self._emit("final", {"agent": self.name, "text": text})
+                if self.trace:
+                    self.trace.final(self.name, text)
+                return text
+        except Exception:  # noqa: BLE001 兜底失败也要给个能看的东西
+            pass
+
         text = (
-            f"[未完成] 已经用满 {self.max_steps} 步，还没走到收尾这一步。\n"
-            f"已经做的改动不会丢，用 git diff 能看，用 python run.py trace 能看到完整过程。\n"
-            f"想再来一次可以调大 AGENT_MAX_STEPS（.env 里改）。"
+            f"[已达步数上限 {self.max_steps}] 没能生成总结。\n"
+            f"已有的改动不会丢：用 git diff 看改了什么，用 python run.py trace 看完整过程。\n"
+            f"想再跑一次可以在 .env 里调大 AGENT_MAX_STEPS。"
         )
         self._emit("final", {"agent": self.name, "text": text})
         if self.trace:
