@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import threading
 import webbrowser
@@ -27,6 +28,7 @@ from miniagent.llm import make_llm
 from miniagent.repoutil import (
     DEMO_DIR,
     REPO,
+    child_env,
     clear_source,
     current_source,
     ensure_repo,
@@ -51,6 +53,46 @@ USER_TASK = (
     "先读一遍项目结构和 tests/ 里的测试，找出代码里明显的问题（安全、边界、重复代码），"
     "改掉它们并跑测试验证，最后用 git 提交。"
 )
+
+
+# 用独立进程弹系统文件夹选择框：Tk 必须在主线程里跑，不能塞进 HTTP 处理线程。
+_PICK_SCRIPT = """
+import tkinter as tk
+from tkinter import filedialog
+root = tk.Tk()
+root.withdraw()
+root.attributes("-topmost", True)
+root.update()
+path = filedialog.askdirectory(title="选择你的项目文件夹（里面有代码的那个）")
+root.destroy()
+print(path or "", end="")
+"""
+
+
+def pick_folder() -> dict:
+    """弹系统文件夹选择框，返回 {"ok": True, "path": ...} 或 {"ok": False, ...}。"""
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", _PICK_SCRIPT],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=300,
+            env=child_env(),
+        )
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "message": "对话框超时未操作"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "message": f"弹不出对话框：{e}"}
+
+    path = (proc.stdout or "").strip()
+    if path:
+        return {"ok": True, "path": path}
+    err = (proc.stderr or "").strip()
+    if err:
+        return {"ok": False, "message": f"对话框不可用：{err[-200:]}"}
+    return {"ok": False, "cancelled": True}
 
 
 def default_task() -> str:
@@ -137,6 +179,8 @@ class Handler(BaseHTTPRequestHandler):
                 clear_source()
             reset_repo()
             self._json(snapshot())
+        elif path == "/api/pick":
+            self._json(pick_folder())
         elif path == "/api/use":
             p = (query.get("path", [""])[0] or "").strip()
             data = snapshot()

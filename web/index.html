@@ -108,9 +108,9 @@
 </header>
 
 <div class="srcbar">
-  <span>当前项目：</span><code id="srcpath">—</code>
+  <span>当前项目（副本）：</span><code id="srcpath">—</code>
   <span class="sp"></span>
-  <a id="btnuse" title="把你自己项目的目录复制一份进来，原目录不会被改动">导入我的项目…</a>
+  <a id="btnuse" title="选一个文件夹，会复制一份到 workspace/repo，Agent 只改副本">浏览文件夹并导入…</a>
   <a id="btndemo" style="display:none">回到内置 demo</a>
 </div>
 
@@ -383,14 +383,23 @@ $("onlykey").onclick = () => {
   });
 };
 
-/* 导入自己的项目：把目录复制一份进来，原目录不动 */
+/* 浏览文件夹并导入：先弹系统对话框，弹不出来再退回手输 */
 $("btnuse").onclick = async () => {
   if (running) { alert("先等它跑完，或者点「停止」。"); return; }
-  const p = prompt(
-    "输入你项目所在目录的完整路径：\n例如  D:\\code\\myproj\n\n" +
-    "会复制一份进来，你的原目录不会被改动。\n" +
-    "项目里最好有 tests/ 目录（unittest 写法），否则它改完没法自我验证。");
-  if (!p) return;
+
+  $("status").textContent = "等待选择文件夹…（屏幕上会弹出一个窗口）";
+  let p = null;
+  try {
+    const r = await (await fetch("/api/pick")).json();
+    if (r.ok && r.path) p = r.path;
+    else if (r.cancelled) { $("status").textContent = "空闲"; return; }
+  } catch(e) { /* 忽略，走手输 */ }
+
+  if (!p) {
+    p = prompt("系统对话框用不了，手动输入项目文件夹的完整路径：\n例如  D:\\code\\myproj");
+    if (!p) { $("status").textContent = "空闲"; return; }
+  }
+
   $("status").textContent = "导入中…";
   try {
     const r = await (await fetch("/api/use?path=" + encodeURIComponent(p))).json();
